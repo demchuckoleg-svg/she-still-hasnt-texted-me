@@ -1,0 +1,65 @@
+# Goes in the Pastel Survivors repo as .github/workflows/deploy-cogfall.yml, because the VPS secrets live there.
+# Only runs when started by hand. It never touches Pastel's build or files.
+name: Deploy Cogfall
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Cogfall branch to deploy
+        default: main
+
+permissions:
+  contents: read
+
+# Shares Pastel's queue so two deploys never change Caddy at once.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: demchuckoleg-svg/she-still-hasnt-texted-me
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck && npm test
+      - run: npm run build && npm run build:server
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass rsync
+      - name: Upload and install
+        env:
+          SSHPASS: ${{ secrets.VPS_PASSWORD }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_DOMAIN: ${{ secrets.VPS_DOMAIN }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          SITE="cogfall.${VPS_DOMAIN:?VPS_DOMAIN is not set}"
+          getent hosts "$SITE" >/dev/null || { echo "::error::$SITE does not resolve yet"; exit 1; }
+          if [ -n "$VPS_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$VPS_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+            SSH="ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o ConnectTimeout=15"
+          else
+            echo "::warning::VPS_KNOWN_HOSTS is not set, so the server's identity is not checked (same as Pastel's deploy)."
+            SSH="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15"
+          fi
+          TO="${VPS_USER}@${VPS_HOST}"
+          sshpass -e $SSH "$TO" 'mkdir -p /opt/cogfall/client /opt/cogfall/server'
+          sshpass -e rsync -az --delete -e "$SSH" dist/ "$TO:/opt/cogfall/client/"
+          sshpass -e rsync -az --delete -e "$SSH" dist-server/ "$TO:/opt/cogfall/server/"
+          sshpass -e $SSH "$TO" "SITE='$SITE' bash -s" < deploy/install.sh
+          for i in $(seq 1 12); do
+            curl -fsS "https://$SITE/health" && exit 0
+            sleep 5
+          done
+          echo "::error::Installed, but https://$SITE/health does not answer yet"
+          exit 1

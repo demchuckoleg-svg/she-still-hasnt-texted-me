@@ -114,8 +114,8 @@ export class Overlay {
   bossBar(frac: number, angry: boolean): void {
     const w = Math.min(420, window.innerWidth * 0.4);
     const x = window.innerWidth / 2 - w / 2;
-    this.bar(x, 84, w, 12, frac, angry ? '#ff3b1f' : '#ff8a2b');
-    this.text(angry ? 'FURNACE GOLEM  furious' : 'FURNACE GOLEM', window.innerWidth / 2, 80, 20, '#ffd9b0');
+    this.bar(x, 104, w, 12, frac, angry ? '#ff3b1f' : '#ff8a2b');
+    this.text(angry ? 'FURNACE GOLEM  furious' : 'FURNACE GOLEM', window.innerWidth / 2, 98, 20, '#ffd9b0');
   }
 
   botBar(x: number, z: number, frac: number, height: number): void {

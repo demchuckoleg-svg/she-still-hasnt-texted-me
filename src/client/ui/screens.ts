@@ -28,7 +28,7 @@ export class Screens {
   private shownPhase = '';
   private station: Station | null = null;
   /** Buy or bet box for the stall you are standing at. */
-  private readonly counter = h('section', { class: 'panel counter' });
+  private readonly counter = h('section', { class: 'panel counter', hidden: true });
   private counterKey = '';
 
   constructor(app: HTMLElement, private readonly s: Session, sound: Sound) {

@@ -315,7 +315,7 @@ export class World {
     const base = this.pipe.aspect < 1 ? 12 / this.pipe.aspect : Math.min(11.5, 21.5 / this.pipe.aspect);
     let x = map.width / 2;
     let y = map.height / 2;
-    let height = map.stations ? base * (panel ? 0.72 : 0.92) : base;
+    let height = map.stations ? base * (panel ? 0.84 : 0.92) : base;
     if (v.self) {
       // Same visible area on every screen shape, so wide phones get no scouting advantage.
       const aiming = input.touchMode ? input.aimingAngle() : this.screenAngle(input.mouseX, input.mouseY);
@@ -359,7 +359,7 @@ export class World {
     for (const s of fight.map.stations ?? []) {
       if (this.closed.has(s.kind)) continue;
       const label = s.kind === 'gate' ? `${STATION_NAME.gate} ${this.readyCount}/${pilots.filter((p) => !p.out).length}` : STATION_NAME[s.kind];
-      this.overlay.name(s.x, s.kind === 'gate' ? s.y + 1 : s.y - 2.2, s.kind === 'gate' ? 0 : 2.4, label, css(STATION_COLOR[s.kind]), 24);
+      this.overlay.name(s.x, s.y + (s.kind === 'gate' ? 1 : 0.3), 0, label, css(STATION_COLOR[s.kind]), 24);
     }
   }
 
