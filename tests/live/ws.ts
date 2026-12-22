@@ -6,10 +6,11 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import WebSocket from 'ws';
 import { Fight } from '../../src/client/net/fight';
+import { BOT_KINDS } from '../../src/shared/data/bots';
 import { computeStats } from '../../src/shared/data/parts';
 import { encodeInput, PROTOCOL, type ClientMessage, type MatchView, type ServerMessage } from '../../src/shared/net/protocol';
 import { AiPilot } from '../../src/shared/sim/aiPilot';
-import { FOUNDRY } from '../../src/shared/data/maps';
+import { stationAt } from '../../src/shared/data/maps';
 import type { Arena } from '../../src/shared/sim/arena';
 import { BOT_STATES, IDLE_INPUT, type Robot } from '../../src/shared/sim/types';
 
@@ -29,6 +30,8 @@ class Player {
   errors: string[] = [];
   corrections: number[] = [];
   bets = 0;
+  private placed = false;
+  private wager: ClientMessage | null = null;
   private seq = 0;
   private readonly pilot: AiPilot;
   private readonly loop: ReturnType<typeof setInterval>;
@@ -76,12 +79,12 @@ class Player {
     if (m.t !== 'match') return;
     if (this.match?.phase !== m.match.phase) this.phases.push(m.match.phase);
     this.match = m.match;
-    if (m.match.phase !== 'workshop' || !m.you) return;
+    this.placed = m.you?.bet != null || m.you?.maxBet === 0 || [m.match.duel?.a, m.match.duel?.b].includes(this.slot);
+    if (!m.you) return;
     if (m.you.picksLeft > 0) this.send({ t: 'pick', index: 1 });
-    const d = m.match.duel;
+    const d = m.match.phase === 'workshop' ? m.match.duel : null;
     if (d && !m.you.bet && m.you.maxBet > 0 && this.slot !== d.a && this.slot !== d.b) {
-      this.send({ t: 'bet', on: d.a, amount: m.you.maxBet });
-      this.bets++;
+      this.wager = { t: 'bet', on: d.a, amount: m.you.maxBet };
     }
   }
 
@@ -89,7 +92,7 @@ class Player {
     const id = Fight.idOf(b);
     if (this.fight?.arenaId !== id) {
       const me = this.match!.players.find((p) => p.slot === this.slot)!;
-      this.fight = new Fight(id, computeStats(me.loadout));
+      this.fight = new Fight(b, computeStats(me.loadout));
       this.fights.add(id);
     }
     this.fight.receive(b, performance.now());
@@ -104,11 +107,18 @@ class Player {
       // The AI reads a real arena; give it the client's picture in the same shape.
       const me = { ...v.self, stats: this.fight.stats, aim: 0, team: this.slot + 1, alive: true } as unknown as Robot;
       const arena = {
-        map: FOUNDRY, steam: v.steam, projectiles: [],
-        bots: [...v.bots.values()].map((b) => ({ ...b, state: BOT_STATES[b.state] })),
+        map: this.fight.map, steam: v.steam, projectiles: [],
+        bots: [...v.bots.values()].filter((b) => BOT_KINDS[b.kind] !== 'dummy').map((b) => ({ ...b, state: BOT_STATES[b.state] })),
         robots: [...v.robots].filter(([id]) => id !== v.selfId).map(([, r]) => ({ ...r, alive: !!(r.flags & 1) })),
       } as unknown as Arena;
-      input = this.pilot.think(arena, me);
+      // In the hub, head for the bookie, then the gate.
+      const stall = this.fight.map.stations?.find((s) => s.kind === (this.match!.duel && !this.placed ? 'bookie' : 'gate'));
+      input = stall ? this.pilot.goTo(arena, me, stall) : this.pilot.think(arena, me);
+    }
+    if (this.wager && v.self && this.fight.map.stations && stationAt(this.fight.map, v.self.x, v.self.y)?.kind === 'bookie') {
+      this.send(this.wager);
+      this.wager = null;
+      this.bets++;
     }
     const sent = this.fight.predict({ ...input, seq: ++this.seq });
     const ws = this.ws;
@@ -174,18 +184,22 @@ try {
 
   let peak = 0;
   const watch = setInterval(() => void health().then((h) => (peak = Math.max(peak, h.tickMs))).catch(() => {}), 500);
-  await Promise.all(eight.map((q) => q.until(() => q.match!.phase === 'results', 'duel result', 110_000)));
-  await Promise.all(two.map((q) => q.until(() => q.match!.phase === 'podium', 'podium', 110_000)));
+  // Each room is checked the moment it gets there: the other one keeps its own pace.
+  const duelRound = async () => {
+    await Promise.all(eight.map((q) => q.until(() => q.match!.phase === 'results', 'duel result', 110_000)));
+    assert.equal(new Set(eight.map((q) => q.fight!.arenaId)).size, 1, 'everyone watched the same duel');
+    assert.deepEqual(eight[0].phases, ['wave', 'workshop', 'duel', 'results']);
+    assert.ok(eight.reduce((n, q) => n + q.bets, 0) > 0, 'bets were placed');
+    const { players, duel, result } = eight[0].match!;
+    const loser = players.find((q) => (q.slot === duel!.a || q.slot === duel!.b) && q.slot !== result!.winner)!;
+    assert.ok(loser.lives <= 2);
+  };
+  const shortMatch = async () => {
+    await Promise.all(two.map((q) => q.until(() => q.match!.phase === 'podium', 'podium', 110_000)));
+    assert.deepEqual(two[0].phases, ['wave', 'workshop', 'ffa', 'results', 'podium']);
+  };
+  await Promise.all([duelRound(), shortMatch()]);
   clearInterval(watch);
-
-  const duelArenas = new Set(eight.map((q) => q.fight!.arenaId));
-  assert.equal(duelArenas.size, 1, 'everyone watched the same duel');
-  assert.deepEqual(eight[0].phases, ['wave', 'workshop', 'duel', 'results']);
-  assert.ok(eight.reduce((n, q) => n + q.bets, 0) > 0, 'bets were placed');
-  const { a, b } = eight[0].match!.duel!;
-  const loser = eight[0].match!.players.find((q) => (q.slot === a || q.slot === b) && q.slot !== eight[0].match!.result!.winner)!;
-  assert.ok(loser.lives <= 2);
-  assert.deepEqual(two[0].phases, ['wave', 'workshop', 'ffa', 'results', 'podium']);
 
   two[0].send({ t: 'again' });
   await sleep(300);

@@ -22,7 +22,7 @@ function playout(seed: number): string {
       const p = a.findSpawnPoint(6);
       a.spawnBot(i % 90 ? 'gunner' : 'chaser', p.x, p.y);
     }
-    const input = cmd({ moveX: rng.range(-1, 1), moveY: rng.range(-1, 1), aim: rng.range(-3, 3), fire: true, dash: true });
+    const input = cmd({ moveX: rng.range(-1, 1), moveY: rng.range(-1, 1), aim: rng.range(-3, 3), fire: true, modA: true });
     a.step(new Map([[r.id, input]]));
     for (const e of [...a.robots, ...a.bots]) {
       assert.ok(Number.isFinite(e.x) && Number.isFinite(e.y));
@@ -78,11 +78,11 @@ test('a bot walks around a block to reach its target', () => {
 
 test('a dash dodges damage and goes on cooldown', () => {
   const a = new Arena(FOUNDRY, 1);
-  const r = spawn(a, 'automaton', 1, 13, 13);
-  a.step(new Map([[r.id, cmd({ dash: true, moveX: 1 })]]));
+  const r = spawn(a, 'automaton', 1, 13, 13, { modules: [{ id: 'dash', level: 1 }, null] });
+  a.step(new Map([[r.id, cmd({ modA: true, moveX: 1 })]]));
   a.damageRobot(r, 50, 0, null);
   assert.equal(r.hp, r.maxHp);
-  assert.ok(r.dashCooldown > 0);
+  assert.ok(r.cdA > 0);
 });
 
 const duel = (extra: Partial<Loadout>, x2: number) => {
@@ -93,8 +93,9 @@ const duel = (extra: Partial<Loadout>, x2: number) => {
 test('the shield soaks damage, then health takes the rest', () => {
   const { a, me, foe } = duel({ modules: [{ id: 'shield', level: 1 }, null] }, 20);
   a.step(new Map([[me.id, cmd({ modA: true })]]));
-  assert.equal(me.shield, 40);
-  a.damageRobot(me, 50 / PVP_DAMAGE, 0, foe);
+  const soak = me.shield;
+  assert.ok(soak > 10);
+  a.damageRobot(me, (soak + 10) / PVP_DAMAGE, 0, foe);
   assert.ok(Math.abs(me.maxHp - me.hp - 10) < 0.01);
   assert.ok(me.cdA > 9, 'on cooldown');
 });
@@ -146,7 +147,7 @@ test('nothing happens during the countdown', () => {
   const a = new Arena(FOUNDRY, 1);
   const r = spawn(a, 'automaton', 1, 12, 14);
   a.frozen = true;
-  for (let i = 0; i < 30; i++) a.step(new Map([[r.id, cmd({ moveX: 1, fire: true, dash: true })]]));
+  for (let i = 0; i < 30; i++) a.step(new Map([[r.id, cmd({ moveX: 1, fire: true, modA: true })]]));
   assert.deepEqual([r.x, r.y, r.charges, a.projectiles.length], [12, 14, r.stats.charges, 0]);
 });
 
@@ -155,4 +156,56 @@ test('steam kills robots outside the circle', () => {
   a.steam = 8;
   for (let i = 0; i < 30 * 12; i++) a.step(new Map());
   assert.equal(foe.alive, false);
+});
+
+test('without the Dash ability there is no dash', () => {
+  const a = new Arena(FOUNDRY, 1);
+  const r = spawn(a, 'scout', 1, 13, 13);
+  a.step(new Map([[r.id, cmd({ modA: true, modB: true, moveX: 1 })]]));
+  assert.equal(r.dashTimer, 0);
+});
+
+test('a mine waits for an enemy, ignores its owner, then blows', () => {
+  const { a, me, foe } = duel({ modules: [{ id: 'mine', level: 1 }, null] }, 20);
+  a.step(new Map([[me.id, cmd({ modA: true })]]));
+  for (let i = 0; i < 60; i++) a.step(new Map());
+  assert.equal(a.mines.length, 1);
+  foe.x = 13;
+  a.step(new Map());
+  assert.equal(a.mines.length, 0);
+  assert.ok(foe.hp < foe.maxHp && me.hp === me.maxHp);
+});
+
+test('rockets bend toward a target off to the side', () => {
+  const { a, me, foe } = duel({ modules: [{ id: 'rockets', level: 1 }, null] }, 17);
+  a.step(new Map([[me.id, cmd({ modA: true, aim: 0.9 })]]));
+  for (let i = 0; i < 60; i++) a.step(new Map());
+  assert.ok(foe.hp < foe.maxHp);
+});
+
+test('the cannon hurts a crowd, the lance goes through a line, the fist shoves', () => {
+  const shoot = (weapon: Loadout['weapon'], at: [number, number][]) => {
+    const a = new Arena(FOUNDRY, 1);
+    const me = spawn(a, 'automaton', 1, 12, 14, { weapon });
+    for (const [x, y] of at) Object.assign(a.spawnBot('golem', x, y), { state: 'recover', timer: 9 });
+    a.step(new Map([[me.id, cmd({ fire: true })]]));
+    for (let i = 0; i < 20; i++) a.step(new Map());
+    return a.bots.filter((b) => b.hp < b.maxHp).length;
+  };
+  assert.equal(shoot('shell', [[16, 14], [16, 15.9]]), 2);
+  assert.equal(shoot('lance', [[15, 14], [18, 14], [21, 14]]), 3);
+  const { a, me, foe } = duel({ weapon: 'fist' }, 14);
+  a.step(new Map([[me.id, cmd({ fire: true })]]));
+  for (let i = 0; i < 20; i++) a.step(new Map());
+  assert.ok(foe.x > 14.8 && foe.hp < foe.maxHp);
+});
+
+test('popping a bomber hurts the bots around it', () => {
+  const a = new Arena(FOUNDRY, 1);
+  const me = spawn(a, 'automaton', 1, 4, 14);
+  const [bomb, other] = [a.spawnBot('bomber', 15, 14), a.spawnBot('gunner', 16.3, 14)];
+  for (const b of [bomb, other]) Object.assign(b, { state: 'recover', timer: 9 });
+  a.damageBot(bomb, 999, 0, me);
+  assert.ok(other.hp < other.maxHp);
+  assert.equal(me.hp, me.maxHp);
 });

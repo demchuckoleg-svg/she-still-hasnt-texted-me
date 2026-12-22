@@ -4,10 +4,10 @@ import { SPAWN_TIME } from '../../shared/data/bots';
 import type { Bot } from '../../shared/sim/types';
 
 type BotPose = Pick<Bot, 'vx' | 'vy' | 'aim' | 'state' | 'timer'>;
-import { makePartMaterial, METAL, PartBuilder, type PartMaterial } from './parts';
+import { BOT_MARK, BOT_OUTLINE, makePartMaterial, METAL, PartBuilder, type PartMaterial } from './parts';
 
 /** Bots are black iron with red eyes; bright metal is reserved for players. */
-const M = { ...METAL, rust: 0x35303a, copper: 0x403a46, iron: 0x2c2932, brass: 0x5a4a44, gold: 0x6d5a4c, steel: 0x6d707c };
+const M = { ...METAL, rust: 0x4a424f, copper: 0x574c5c, iron: 0x3c3844, brass: 0x6a5650, gold: 0x7d6656, steel: 0x858997 };
 
 /** Clockwork beetle: low body, four scuttling legs and a bite. */
 const chaserBody = () => new PartBuilder()
@@ -49,6 +49,64 @@ const gunnerLeg = () => new PartBuilder()
   .box(0.2, 0.1, 0.3, 0, -0.42, 0.04, M.dark)
   .build();
 
+/** A walking bomb: round, riveted, with a fuse. */
+const bomberBody = () => new PartBuilder()
+  .ball(0.42, 0, 0.62, 0, M.dark)
+  .ring(0.42, 0.05, 0, 0.62, 0, M.copper, { rx: Math.PI / 2 })
+  .cyl(0.13, 0.16, 0.12, 0, 1.03, 0, M.steel)
+  .cyl(0.025, 0.025, 0.2, 0.04, 1.16, 0, METAL.leather, { rz: -0.4 }, 5)
+  .ball(0.08, 0.09, 1.26, 0, M.ember, { glow: 1 })
+  .box(0.12, 0.09, 0.06, 0.13, 0.7, 0.39, M.ember, { glow: 1, rz: 0.3 })
+  .box(0.12, 0.09, 0.06, -0.13, 0.7, 0.39, M.ember, { glow: 1, rz: -0.3 })
+  .build();
+
+/** The boss: a furnace on legs. */
+const golemBody = () => new PartBuilder()
+  .cyl(0.62, 0.5, 0.7, 0, 1.0, 0, M.iron, {}, 10)
+  .cyl(0.4, 0.62, 0.26, 0, 1.48, 0, M.dark, {}, 10)
+  .box(0.62, 0.46, 0.1, 0, 0.98, 0.54, M.dark)
+  .box(0.5, 0.34, 0.1, 0, 0.98, 0.58, M.ember, { glow: 1 })
+  .box(0.06, 0.42, 0.12, 0.13, 0.98, 0.6, M.dark)
+  .box(0.06, 0.42, 0.12, -0.13, 0.98, 0.6, M.dark)
+  .box(0.42, 0.26, 0.36, 0, 1.68, 0.14, M.copper)
+  .box(0.32, 0.08, 0.06, 0, 1.7, 0.33, M.red, { glow: 1 })
+  .cyl(0, 0.07, 0.34, 0.24, 1.92, 0.1, M.steel, { rz: -0.4 }, 6)
+  .cyl(0, 0.07, 0.34, -0.24, 1.92, 0.1, M.steel, { rz: 0.4 }, 6)
+  .box(0.4, 0.4, 0.5, 0.82, 1.3, 0, M.iron)
+  .box(0.4, 0.4, 0.5, -0.82, 1.3, 0, M.iron)
+  .cyl(0.13, 0.16, 0.5, 0.86, 0.92, 0.06, M.steel)
+  .cyl(0.13, 0.16, 0.5, -0.86, 0.92, 0.06, M.steel)
+  .box(0.42, 0.34, 0.44, 0.88, 0.56, 0.1, M.copper)
+  .box(0.42, 0.34, 0.44, -0.88, 0.56, 0.1, M.copper)
+  .cyl(0.12, 0.14, 0.6, 0.3, 1.7, -0.36, M.dark)
+  .cyl(0.12, 0.14, 0.6, -0.3, 1.7, -0.36, M.dark)
+  .cyl(0.08, 0.08, 0.06, 0.3, 2.0, -0.36, M.ember, { glow: 1 })
+  .cyl(0.08, 0.08, 0.06, -0.3, 2.0, -0.36, M.ember, { glow: 1 })
+  .build();
+
+/** Training dummy: a barrel on a post with a painted target. */
+const dummyBody = () => new PartBuilder()
+  .cyl(0.34, 0.4, 0.1, 0, 0.05, 0, M.dark)
+  .cyl(0.07, 0.07, 0.5, 0, 0.3, 0, M.steel)
+  .cyl(0.32, 0.28, 0.66, 0, 0.84, 0, METAL.leather, {}, 12)
+  .ring(0.32, 0.035, 0, 1.02, 0, METAL.brass, { rx: Math.PI / 2 })
+  .ring(0.3, 0.035, 0, 0.66, 0, METAL.brass, { rx: Math.PI / 2 })
+  .cyl(0.2, 0.2, 0.04, 0, 0.84, 0.31, 0xf1e2cd, { rx: Math.PI / 2 }, 14)
+  .cyl(0.12, 0.12, 0.05, 0, 0.84, 0.32, M.red, { rx: Math.PI / 2 }, 14)
+  .ball(0.19, 0, 1.34, 0, METAL.brass)
+  .box(0.9, 0.08, 0.08, 0, 0.98, 0, METAL.leather)
+  .build();
+
+const golemLeg = () => new PartBuilder()
+  .cyl(0.17, 0.2, 0.4, 0, -0.2, 0, M.steel)
+  .box(0.42, 0.22, 0.54, 0, -0.5, 0.06, M.dark)
+  .build();
+
+/** Drawn size and health bar height per kind. */
+export const BOT_LOOK: Record<BotKind, { scale: number; bar: number }> = {
+  chaser: { scale: 1.4, bar: 1.6 }, gunner: { scale: 1.35, bar: 2.2 }, bomber: { scale: 1.3, bar: 2.2 }, golem: { scale: 1.3, bar: 3.2 }, dummy: { scale: 1.3, bar: 2.5 },
+};
+
 const cache = new Map<string, THREE.BufferGeometry>();
 function geo(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
   let g = cache.get(key);
@@ -58,7 +116,7 @@ function geo(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometr
 
 export class BotModel {
   readonly root = new THREE.Group();
-  private readonly look: PartMaterial = makePartMaterial();
+  private readonly look: PartMaterial = makePartMaterial({ teamColor: BOT_OUTLINE, slot: BOT_MARK });
   private readonly body: THREE.Mesh;
   private readonly key: THREE.Mesh | null = null;
   private readonly legs: THREE.Mesh[] = [];
@@ -76,13 +134,16 @@ export class BotModel {
         this.legs.push(leg);
       }
     } else {
-      this.body = this.mesh(geo('gb', gunnerBody), this.root);
-      for (const x of [0.2, -0.2]) {
-        const leg = this.mesh(geo('gl', gunnerLeg), this.root);
-        leg.position.set(x, 0.5, 0);
+      const body = kind === 'gunner' ? gunnerBody : kind === 'bomber' ? bomberBody : kind === 'dummy' ? dummyBody : golemBody;
+      this.body = this.mesh(geo(`${kind}:body`, body), this.root);
+      const hip = kind === 'golem' ? 0.34 : 0.2;
+      if (kind !== 'dummy') for (const x of [hip, -hip]) {
+        const leg = this.mesh(kind === 'golem' ? geo('golem:leg', golemLeg) : geo('gl', gunnerLeg), this.root);
+        leg.position.set(x, kind === 'golem' ? 0.62 : 0.5, 0);
         this.legs.push(leg);
       }
     }
+    this.root.scale.setScalar(BOT_LOOK[kind].scale);
   }
 
   private mesh(g: THREE.BufferGeometry, parent: THREE.Object3D): THREE.Mesh {
@@ -108,6 +169,12 @@ export class BotModel {
       });
       if (this.key) this.key.rotation.y += dt * (3 + speed * 2);
     } else {
+      if (!this.legs.length) {
+        // Rocks when hit.
+        this.body.rotation.x = Math.sin(this.look.flash.value * 9) * this.look.flash.value * 0.3;
+        this.look.flash.value = Math.max(0, this.look.flash.value - dt * 3);
+        return;
+      }
       this.legs[0].rotation.x = Math.sin(this.walk) * 0.6;
       this.legs[1].rotation.x = -Math.sin(this.walk) * 0.6;
     }
@@ -115,6 +182,8 @@ export class BotModel {
     // Drops in from above, then crouches back and glows before it strikes.
     this.root.position.y = bot.state === 'spawn' ? (bot.timer / SPAWN_TIME) ** 2 * 9 : 0;
     const charging = bot.state === 'windup';
+    // A bomber about to blow swells up.
+    if (this.kind === 'bomber') this.body.scale.setScalar(charging ? 1.3 - bot.timer * 0.5 : 1);
     const pull = charging ? 0.16 : bot.state === 'lunge' ? -0.12 : 0;
     this.body.position.z += (-pull - this.body.position.z) * (1 - Math.exp(-18 * dt));
     const decayed = Math.max(0, this.look.flash.value - dt * 7);

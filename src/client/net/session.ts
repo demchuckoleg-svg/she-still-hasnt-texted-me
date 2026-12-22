@@ -1,4 +1,4 @@
-import { computeStats, type ChassisId } from '../../shared/data/parts';
+import { computeStats, type ChassisId, type Stats } from '../../shared/data/parts';
 import { encodeInput, PROTOCOL, type ClientMessage, type MatchView, type PrivateView, type ServerMessage } from '../../shared/net/protocol';
 import type { InputCmd } from '../../shared/sim/types';
 import { store } from '../ui/dom';
@@ -152,7 +152,9 @@ export class Session {
         this.match = m.match;
         this.you = m.you;
         this.deadline = m.match.left === null ? null : performance.now() + m.match.left;
-        if (m.match.phase === 'workshop' || m.match.phase === 'podium') this.fight = null;
+        if (m.match.phase === 'podium') this.fight = null;
+        // Parts can change while you stand in the hub.
+        if (this.fight) this.fight.stats = this.myStats();
         break;
       case 'rivals':
         this.rivals = m.rows;
@@ -173,11 +175,15 @@ export class Session {
     this.changed();
   }
 
+  private myStats(): Stats | null {
+    const mine = this.match?.players.find((p) => p.slot === this.slot);
+    return mine && !mine.out ? computeStats(mine.loadout) : null;
+  }
+
   private onSnapshot(bytes: Uint8Array): void {
     const id = Fight.idOf(bytes);
     if (this.fight?.arenaId !== id) {
-      const mine = this.match?.players.find((p) => p.slot === this.slot);
-      this.fight = new Fight(id, mine ? computeStats(mine.loadout) : null);
+      this.fight = new Fight(bytes, this.myStats());
     }
     this.fight.receive(bytes, performance.now());
   }

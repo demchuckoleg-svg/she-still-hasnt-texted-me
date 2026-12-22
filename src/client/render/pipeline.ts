@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BOT_OUTLINE } from './parts';
 
 /** Target size of the drawn image along its shorter side, in pixels; the browser then scales it up with hard edges. */
 const TARGET_LINES = 300;
@@ -9,7 +10,7 @@ uniform sampler2D tColor;
 uniform sampler2D tDepth;
 uniform vec2 uPixel;
 uniform float uDepthRange;
-uniform vec3 uTeams[8];
+uniform vec3 uTeams[9];
 varying vec2 vUv;
 
 float depthAt(vec2 o) { return texture2D(tDepth, vUv + o * uPixel).r * uDepthRange; }
@@ -40,7 +41,7 @@ void main() {
       float mark = texture2D(tColor, vUv + o * uPixel).a;
       if (mark > 0.95 || depthAt(o) > d + 0.4) continue;
       int slot = int((1.0 - mark) * 16.0 - 0.5);
-      for (int s = 0; s < 8; s++) if (s == slot) c = uTeams[s] * 0.92;
+      for (int s = 0; s < 9; s++) if (s == slot) c = uTeams[s] * 0.92;
     }
   }
 
@@ -101,7 +102,7 @@ export class Pipeline {
         tColor: { value: this.target.texture },
         tDepth: { value: this.target.depthTexture },
         uPixel: { value: new THREE.Vector2() },
-        uTeams: { value: teamColors.map((c) => new THREE.Color(c)) },
+        uTeams: { value: [...teamColors, BOT_OUTLINE].map((c) => new THREE.Color(c)) },
         uDepthRange: { value: this.camera.far - this.camera.near },
       },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',

@@ -14,6 +14,7 @@ export interface ShotLook {
 /** Length, height and width of each kind of shot. Saws have their own mesh. */
 const SHOT_SIZE: Record<Exclude<ProjectileKind, 'saw'>, [number, number, number]> = {
   rivet: [0.55, 0.14, 0.14], bolt: [0.42, 0.3, 0.3], orb: [0.44, 0.44, 0.44], hook: [0.5, 0.22, 0.4], slug: [0.34, 0.12, 0.12],
+  shell: [0.5, 0.46, 0.46], lance: [2.2, 0.14, 0.14], punch: [0.5, 0.7, 1.2], rocket: [0.46, 0.2, 0.2],
 };
 
 interface Arc {
@@ -176,6 +177,26 @@ export class Effects {
     this.light(x, 1.2, z, 0xb06bff, 50);
   }
 
+  /** An explosion that shows its true reach. */
+  blast(x: number, z: number, radius: number): void {
+    const n = Math.round(18 + radius * 12);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      this.spark(x, 0.5, z, Math.cos(a) * radius * 4.2, 1.5, Math.sin(a) * radius * 4.2, i % 2 ? 0xff7a26 : 0xffc04a, 3, 0.15, 0.24);
+      if (i % 3 === 0) this.puff(x + Math.cos(a) * radius * 0.7, 0.4, z + Math.sin(a) * radius * 0.7, 0.2 + radius * 0.14, i % 2 ? 0x6a5a55 : 0xffb27a, 1.4, 1);
+    }
+    this.light(x, 1.2, z, 0xff8a30, 22 + radius * 14);
+  }
+
+  /** Green sparks for repairs, orange for Overclock. */
+  aura(x: number, z: number, color: number): void {
+    for (let i = 0; i < 22; i++) {
+      const a = Math.random() * Math.PI * 2;
+      this.spark(x + Math.cos(a) * 0.7, 0.2, z + Math.sin(a) * 0.7, 0, 5 + Math.random() * 4, 0, color, 2.6, 0.1, 0.6);
+    }
+    this.light(x, 1, z, color, 26);
+  }
+
   impact(x: number, z: number, angle: number, color: number): void {
     for (let i = 0; i < 5; i++) {
       this.spark(x, 0.8, z, -Math.cos(angle) * 3 + spread(3), 1 + Math.random() * 3, -Math.sin(angle) * 3 + spread(3), color, 2.4, 0.07, 0.28);
@@ -292,6 +313,7 @@ export class Effects {
       dummy.updateMatrix();
       this.shotMesh.setMatrixAt(n, dummy.matrix);
       this.shotMesh.setColorAt(n++, tmp.set(p.color).multiplyScalar(2.6));
+      if (p.kind === 'rocket' && Math.random() < 0.7) this.puff(p.x, 0.85, p.y, 0.14, 0xb8aaa0, 0.4, 0.15);
       if (p.kind === 'orb' && Math.random() < 0.6) {
         this.arc(dummy.position, tmpPoint.set(p.x + spread(0.7), 0.85 + spread(0.5), p.y + spread(0.7)), 0.4);
       }

@@ -1,4 +1,5 @@
-import { FOUNDRY, type ArenaMap } from '../data/maps';
+import { BOSS_EVERY, type BotKind } from '../data/bots';
+import { FOUNDRY, HUB, stationAt, type ArenaMap, type StationKind } from '../data/maps';
 import { buildPower, computeStats, starterLoadout, type ChassisId, type Loadout } from '../data/parts';
 import { Arena } from './arena';
 import { applyOffer, rollOffers, type Offer } from './draft';
@@ -8,8 +9,8 @@ import { DT, TICK_RATE, type InputCmd, type Robot } from './types';
 const secs = (s: number) => Math.round(s * TICK_RATE);
 
 export const TIMING = {
-  waveCountdown: secs(2), wave: secs(35),
-  workshop: secs(14), workshopAfterPicks: secs(2.5), duelNoticeMin: secs(9),
+  waveCountdown: secs(2), wave: secs(35), bossWave: secs(55),
+  workshop: secs(24), gateOpens: secs(3), duelNoticeMin: secs(9),
   fightCountdown: secs(3), ffa: secs(75), steamStart: secs(35), steamEnd: secs(68), duel: secs(25),
   results: secs(4.5), waveOutro: secs(1.3), deathView: secs(1.6),
 };
@@ -38,6 +39,12 @@ export function wavesBeforeFfa(ffaIndex: number, setting: number): number {
   return setting > 0 ? setting : ffaIndex < 4 ? 3 : ffaIndex < 8 ? 2 : 1;
 }
 
+export function isBossWave(wave: number): boolean {
+  return wave > 0 && wave % BOSS_EVERY === 0;
+}
+
+export const BOSS_BOUNTY = 60;
+
 export type PhaseKind = 'wave' | 'workshop' | 'ffa' | 'duel' | 'results' | 'podium';
 
 export interface MatchPlayer {
@@ -59,6 +66,14 @@ export interface MatchPlayer {
   bet: Bet | null;
   arena: Arena | null;
   robot: Robot | null;
+  /** Done with the wave and walking around the hub. */
+  inHub: boolean;
+  /** Standing on the launch gate with nothing left to pick. */
+  ready: boolean;
+  /** Nobody is at the controls, so nobody should wait for them. */
+  away: boolean;
+  /** Ticks since their wave was decided. */
+  waveOver: number;
 }
 
 export interface Bet {
@@ -105,6 +120,7 @@ export class Match {
   private spawnTimer = new Map<Arena, number>();
   private outCount = 0;
   private lastPair = '';
+  private hub!: Arena;
   private readonly map: ArenaMap = FOUNDRY;
 
   constructor(
@@ -118,9 +134,14 @@ export class Match {
       slot: e.slot, name: e.name, loadout: starterLoadout(e.chassis), scrap: 0, wins: 0,
       lives: this.mode === 'ffa' ? 0 : START_LIVES, boughtLife: false, out: false, outAt: 0, duels: 0,
       offers: [], picksLeft: 0, bonusPicks: 0, rerolls: 0, bet: null, arena: null, robot: null,
+      inHub: false, ready: false, away: false, waveOver: 0,
     }));
     this.wavesLeft = wavesBeforeFfa(0, settings.waves);
     this.startWave();
+  }
+
+  get ffaNext(): boolean {
+    return this.mode === 'ffa' && this.wavesLeft <= 0;
   }
 
   player(slot: number): MatchPlayer | undefined {
@@ -131,18 +152,14 @@ export class Match {
     return this.players.filter((p) => !p.out);
   }
 
-  /** The fight this player should be watching, and their own robot if it is still up. */
+  /** The place this player should be looking at, and their own robot if they have one there. */
   viewOf(slot: number): { arena: Arena; robot: Robot | null } | null {
+    if (this.phase === 'podium') return null;
     const p = this.player(slot);
-    // After dying in a wave, stay long enough to see it happen before watching someone else.
-    const lingering = p?.robot && p.arena && p.arena.tick - p.robot.diedAt < TIMING.deathView;
-    if (p?.arena && (this.phase !== 'wave' || p.robot?.alive || lingering)) {
-      return { arena: p.arena, robot: p.robot };
-    }
-    // Knocked out or eliminated: watch someone who is still fighting, else stay put.
-    const other = this.players.find((o) => o.arena && o.robot?.alive && (this.phase !== 'wave' || !this.isCleared(o.arena)));
-    const arena = other?.arena ?? p?.arena ?? this.players.find((o) => o.arena)?.arena;
-    return arena ? { arena, robot: null } : null;
+    if (p?.arena) return { arena: p.arena, robot: p.robot };
+    // Eliminated: watch someone still fighting, else hang around the hub.
+    const other = this.players.find((o) => o.arena && !o.inHub && o.robot?.alive);
+    return { arena: other?.arena ?? this.hub, robot: null };
   }
 
   botsLeft(arena: Arena): number {
@@ -161,13 +178,17 @@ export class Match {
   }
 
   private clearArenas(): void {
-    for (const p of this.players) p.arena = p.robot = null;
+    for (const p of this.players) {
+      p.arena = p.robot = null;
+      p.inHub = p.ready = false;
+      p.waveOver = 0;
+    }
     this.toSpawn.clear();
     this.spawnTimer.clear();
   }
 
-  private newArena(): Arena {
-    const a = new Arena(this.map, Math.floor(this.rng.next() * 2 ** 31));
+  private newArena(map = this.map): Arena {
+    const a = new Arena(map, Math.floor(this.rng.next() * 2 ** 31));
     a.frozen = true;
     return a;
   }
@@ -178,66 +199,108 @@ export class Match {
     this.wave++;
     this.clearArenas();
     this.duel = null;
+    this.result = { kind: 'wave', winner: -1, jackpot: false, bets: [], lostLife: [] };
+    this.hub = this.newArena(HUB);
+    this.hub.frozen = false;
+    this.hub.peaceful = true;
+    for (const [x, y] of HUB.dummies!) this.hub.spawnBot('dummy', x, y).state = 'move';
     // Everyone faces the same wave: same size, same strength.
-    const count = Math.min(38, 5 + this.wave * 2);
     for (const p of this.active) {
       p.arena = this.newArena();
       p.robot = p.arena.addRobot(p.slot, computeStats(p.loadout), this.map.width / 2, this.map.height / 2);
-      this.toSpawn.set(p.arena, count);
+      this.toSpawn.set(p.arena, this.waveSize());
       this.spawnTimer.set(p.arena, 0);
     }
-    this.begin('wave', TIMING.waveCountdown + TIMING.wave);
+    this.begin('wave', TIMING.waveCountdown + (isBossWave(this.wave) ? TIMING.bossWave : TIMING.wave));
+  }
+
+  private waveSize(): number {
+    return Math.min(38, 5 + this.wave * 2);
+  }
+
+  private pickBot(a: Arena, leads: boolean): BotKind {
+    if (leads && isBossWave(this.wave)) return 'golem';
+    const roll = a.rng.next();
+    if (this.wave > 1 && roll < 0.18) return 'bomber';
+    return roll < 0.7 ? 'chaser' : 'gunner';
   }
 
   private runWave(): void {
-    let fighting = 0;
+    const done: MatchPlayer[] = [];
     for (const p of this.active) {
+      if (p.inHub) continue;
       const a = p.arena!;
       a.frozen = this.phaseTick < TIMING.waveCountdown;
-      if (a.frozen) {
-        fighting++;
-        continue;
-      }
-      const left = this.toSpawn.get(a) ?? 0;
-      const timer = (this.spawnTimer.get(a) ?? 0) - DT;
-      this.spawnTimer.set(a, timer);
-      if (left > 0 && timer <= 0 && p.robot!.alive) {
-        // Big waves arrive in clumps, so every wave has finished spawning well before time runs out.
-        const clump = Math.min(left, this.wave > 6 ? 3 : 2);
-        for (let i = 0; i < clump; i++) {
-          const at = a.findSpawnPoint(6);
-          a.spawnBot(a.rng.next() < 0.68 ? 'chaser' : 'gunner', at.x, at.y, 1 + 0.13 * (this.wave - 1), 1 + 0.08 * (this.wave - 1));
-        }
-        this.toSpawn.set(a, left - clump);
-        this.spawnTimer.set(a, 1.1);
-      }
-      if (p.robot!.alive && !this.isCleared(a)) fighting++;
+      if (a.frozen) continue;
+      this.feedWave(p, a);
+      // Leave a moment to see how it ended, then off to the hub without waiting for the others.
+      const over = !p.robot!.alive || this.isCleared(a);
+      p.waveOver = over ? p.waveOver + 1 : 0;
+      if (this.remaining <= 0 || p.waveOver > (p.robot!.alive ? TIMING.waveOutro : TIMING.deathView)) done.push(p);
     }
-    if (fighting === 0 && this.remaining > TIMING.waveOutro) {
-      this.remaining = TIMING.waveOutro;
-      this.revision++;
-    }
-    if (this.remaining <= 0) this.endWave();
+    if (done.length) this.finishWave(done);
+    if (this.phase === 'wave' && this.active.every((p) => p.inHub)) this.startWorkshop();
   }
 
-  private endWave(): void {
-    const result: RoundResult = { kind: 'wave', winner: -1, jackpot: false, bets: [], lostLife: [] };
-    for (const p of this.active) {
+  private feedWave(p: MatchPlayer, a: Arena): void {
+    const left = this.toSpawn.get(a) ?? 0;
+    const timer = (this.spawnTimer.get(a) ?? 0) - DT;
+    this.spawnTimer.set(a, timer);
+    if (left <= 0 || timer > 0 || !p.robot!.alive) return;
+    // Big waves arrive in clumps, so every wave has finished spawning well before time runs out.
+    const clump = Math.min(left, this.wave > 6 ? 3 : 2);
+    const first = left === this.waveSize();
+    for (let i = 0; i < clump; i++) {
+      const at = a.findSpawnPoint(6);
+      a.spawnBot(this.pickBot(a, first && i === 0), at.x, at.y, 1 + 0.13 * (this.wave - 1), 1 + 0.08 * (this.wave - 1));
+    }
+    this.toSpawn.set(a, left - clump);
+    this.spawnTimer.set(a, 1.1);
+  }
+
+  /** Pays out, takes lives, and moves these players to the hub. */
+  private finishWave(done: MatchPlayer[]): void {
+    const losers: MatchPlayer[] = [];
+    for (const p of done) {
       const r = p.robot!;
-      p.scrap += r.kills * 2 + (r.alive ? (this.isCleared(p.arena!) ? 30 : 15) : 5);
-      if (!r.alive && this.mode !== 'ffa') result.lostLife.push(p.slot);
+      // Running out of time with the boss still standing counts as a loss.
+      const beaten = !r.alive || p.arena!.bots.some((b) => b.kind === 'golem');
+      const earned = r.kills * 2 + (beaten ? 5 : this.isCleared(p.arena!) ? 30 : 15);
+      p.scrap += Math.round(earned * (1 + 0.25 * (p.loadout.cogs.scavenger ?? 0)));
+      if (!beaten && isBossWave(this.wave)) {
+        p.scrap += BOSS_BOUNTY;
+        p.bonusPicks++;
+      }
+      if (beaten && this.mode !== 'ffa') losers.push(p);
     }
-    this.takeLives(result.lostLife);
-    this.result = result;
-    if (this.checkLastStanding()) return;
-    this.startWorkshop();
+    this.result!.lostLife.push(...losers.map((p) => p.slot));
+    this.takeLives(losers);
+    for (const p of done) {
+      if (p.out) p.arena = p.robot = null;
+      else this.enterHub(p);
+    }
+    this.revision++;
+    this.checkLastStanding();
   }
 
-  /** Costs each seat a life. If that would knock out everyone left, whoever lasted longest wins. */
-  private takeLives(slots: number[]): void {
-    const hit = slots.map((s) => this.player(s)!);
+  private enterHub(p: MatchPlayer): void {
+    p.arena = this.hub;
+    p.inHub = true;
+    p.rerolls = 0;
+    p.bet = null;
+    p.picksLeft = 1 + p.bonusPicks;
+    p.bonusPicks = 0;
+    p.offers = rollOffers(p.loadout, this.rng, this.wave === 1);
+    const [x, y] = HUB.starts[this.hub.robots.length % HUB.starts.length];
+    p.robot = this.hub.addRobot(p.slot, computeStats(p.loadout), x, y);
+  }
+
+  /** Costs each of them a life. If several run out at once, whoever lasted longest, then hit hardest, ranks higher. */
+  private takeLives(hit: MatchPlayer[]): void {
+    const lasted = (p: MatchPlayer) => (p.robot?.alive === false ? p.robot.diedAt : Infinity);
     for (const p of hit) p.lives--;
-    const dead = hit.filter((p) => p.lives <= 0).sort((a, b) => (a.robot?.diedAt ?? 0) - (b.robot?.diedAt ?? 0));
+    const dead = hit.filter((p) => p.lives <= 0);
+    dead.sort((a, b) => (lasted(a) === lasted(b) ? (a.robot?.damageDealt ?? 0) - (b.robot?.damageDealt ?? 0) : lasted(a) - lasted(b)));
     for (const p of dead) this.eliminate(p);
   }
 
@@ -257,47 +320,54 @@ export class Match {
     return true;
   }
 
-  // ---- Workshop ----------------------------------------------------------
+  // ---- The hub ----------------------------------------------------------
 
+  /** Everyone is in. From here the clock runs toward the next fight. */
   private startWorkshop(): void {
-    this.clearArenas();
-    for (const p of this.active) {
-      p.rerolls = 0;
-      p.bet = null;
-      p.picksLeft = 1 + p.bonusPicks;
-      p.bonusPicks = 0;
-      p.offers = rollOffers(p.loadout, this.rng, this.wave === 1);
-    }
     this.wavesLeft--;
     if (this.mode === 'lives') this.duel = this.matchDuel();
     this.begin('workshop', TIMING.workshop);
   }
 
   private runWorkshop(): void {
-    const done = this.active.every((p) => p.picksLeft === 0);
-    // Once everyone has chosen, leave just enough time to watch the part snap on and to place bets.
-    const soonest = this.duel ? Math.max(TIMING.workshopAfterPicks, TIMING.duelNoticeMin - this.phaseTick) : TIMING.workshopAfterPicks;
-    if (done && this.remaining > soonest) {
+    // The gate opens early once everyone stands on it, but bettors always get time to think.
+    const soonest = this.duel ? Math.max(TIMING.gateOpens, TIMING.duelNoticeMin - this.phaseTick) : TIMING.gateOpens;
+    if (this.remaining > soonest && this.active.every((p) => p.ready || p.away)) {
       this.remaining = soonest;
       this.revision++;
     }
     if (this.remaining > 0) return;
     for (const p of this.active) while (p.picksLeft > 0) this.pick(p.slot, 0);
     if (this.duel) this.startDuel();
-    else if (this.mode === 'ffa' && this.wavesLeft <= 0) this.startFfa();
+    else if (this.ffaNext) this.startFfa();
     else this.startWave();
+  }
+
+  private checkGate(): void {
+    for (const p of this.active) {
+      const ready = p.inHub && p.picksLeft === 0 && this.atStation(p, 'gate');
+      if (ready !== p.ready) this.revision++;
+      p.ready = ready;
+    }
+  }
+
+  private atStation(p: MatchPlayer, kind: StationKind): boolean {
+    return p.robot !== null && stationAt(HUB, p.robot.x, p.robot.y)?.kind === kind;
   }
 
   private shopper(slot: number): MatchPlayer | null {
     const p = this.player(slot);
-    return this.phase === 'workshop' && p && !p.out ? p : null;
+    return p && !p.out && p.inHub ? p : null;
   }
 
   pick(slot: number, index: number): boolean {
     const p = this.shopper(slot);
     const offer = p?.offers[index];
     if (!p || p.picksLeft <= 0) return false;
-    if (offer) p.loadout = applyOffer(p.loadout, offer);
+    if (offer) {
+      p.loadout = applyOffer(p.loadout, offer);
+      this.hub.refit(p.robot!, computeStats(p.loadout));
+    }
     p.picksLeft--;
     p.offers = p.picksLeft > 0 ? rollOffers(p.loadout, this.rng, false) : [];
     this.revision++;
@@ -326,7 +396,7 @@ export class Match {
   buyPart(slot: number): boolean {
     const p = this.shopper(slot);
     // Too late to choose, or already choosing.
-    if (!p || p.picksLeft > 0 || this.remaining < secs(1.5) || !this.pay(p, PRICES.extraPart)) return false;
+    if (!p || p.picksLeft > 0 || !this.atStation(p, 'parts') || (this.phase === 'workshop' && this.remaining < secs(1.5)) || !this.pay(p, PRICES.extraPart)) return false;
     p.picksLeft = 1;
     p.offers = rollOffers(p.loadout, this.rng, false);
     return true;
@@ -334,7 +404,7 @@ export class Match {
 
   buyLife(slot: number): boolean {
     const p = this.shopper(slot);
-    if (!p || this.mode === 'ffa' || p.boughtLife || !this.pay(p, PRICES.extraLife)) return false;
+    if (!p || this.mode === 'ffa' || p.boughtLife || !this.atStation(p, 'life') || !this.pay(p, PRICES.extraLife)) return false;
     p.boughtLife = true;
     p.lives++;
     return true;
@@ -367,7 +437,7 @@ export class Match {
   bet(slot: number, on: number, amount: number): boolean {
     const p = this.shopper(slot);
     const d = this.duel;
-    if (!p || !d || slot === d.a || slot === d.b || (on !== d.a && on !== d.b)) return false;
+    if (!p || !d || this.phase !== 'workshop' || !this.atStation(p, 'bookie') || slot === d.a || slot === d.b || (on !== d.a && on !== d.b)) return false;
     if (!Number.isInteger(amount) || amount <= 0 || amount > this.maxBet(p)) return false;
     p.scrap += (p.bet?.amount ?? 0) - amount;
     p.bet = { on, amount };
@@ -434,7 +504,7 @@ export class Match {
     winner.scrap += 50 + (result.jackpot ? 50 : 0);
     winner.bonusPicks++;
     loser.scrap += 20;
-    this.takeLives([loser.slot]);
+    this.takeLives([loser]);
     this.finishRound(result);
   }
 
@@ -498,6 +568,11 @@ export class Match {
       p.robot.diedAt = p.arena?.tick ?? 0;
     }
     p.picksLeft = 0;
+    if (p.inHub && p.robot) this.hub.removeRobot(p.robot);
+    if (this.phase === 'wave' || this.phase === 'workshop') {
+      p.arena = p.robot = null;
+      p.inHub = false;
+    }
     this.eliminate(p);
     // Fights settle themselves; between fights the match may simply be over.
     if (this.phase !== 'duel' && this.phase !== 'ffa' && this.phase !== 'results') {
@@ -519,7 +594,7 @@ export class Match {
   step(inputs: ReadonlyMap<number, InputCmd>): void {
     this.phaseTick++;
     this.remaining--;
-    const arenas = new Set<Arena>();
+    const arenas = new Set<Arena>(this.phase === 'wave' || this.phase === 'workshop' ? [this.hub] : []);
     for (const p of this.players) if (p.arena) arenas.add(p.arena);
     for (const a of arenas) {
       const byRobot = new Map<number, InputCmd>();
@@ -529,6 +604,7 @@ export class Match {
       }
       a.step(byRobot);
     }
+    if (this.phase === 'wave' || this.phase === 'workshop') this.checkGate();
     switch (this.phase) {
       case 'wave': return this.runWave();
       case 'workshop': return this.runWorkshop();

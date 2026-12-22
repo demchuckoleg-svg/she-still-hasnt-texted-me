@@ -4,7 +4,7 @@ import type { Bet, Duel, MatchSettings, Mode, PhaseKind, RoundResult } from '../
 import { PROJECTILE_KINDS, type InputCmd, type PilotState, type SimEvent } from '../sim/types';
 import { Reader, Writer, readAll, writeAll, type Fields, type RecordOf } from './schema';
 
-export const PROTOCOL = 1;
+export const PROTOCOL = 3;
 export const MAX_PLAYERS = 8;
 export const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 export const CODE_LENGTH = 4;
@@ -12,7 +12,7 @@ export const CODE_LENGTH = 4;
 // ---- Binary: server to client ----------------------------------------------
 
 export const HEADER = {
-  arenaId: 'u16', tick: 'u32', ack: 'u32', queued: 'u8', flags: 'u8', selfId: 'u16', steam: 'u16',
+  arenaId: 'u16', map: 'u8', tick: 'u32', ack: 'u32', queued: 'u8', flags: 'u8', selfId: 'u16', steam: 'u16',
 } as const satisfies Fields;
 export const HeaderFlag = { FULL: 1, FROZEN: 2, HAS_SELF: 4 } as const;
 /** `steam` is tenths of a unit; this value means no steam yet. */
@@ -20,19 +20,20 @@ export const NO_STEAM = 65535;
 
 /** Your own robot at full precision, so replayed prediction lands exactly where the server did. */
 export const SELF = {
-  x: 'f32', y: 'f32', vx: 'f32', vy: 'f32', dashTimer: 'f32', dashCooldown: 'f32', dashX: 'f32', dashY: 'f32',
-  stun: 'f32', kx: 'f32', ky: 'f32', charges: 'u8', reloadTimer: 'f32', fireTimer: 'f32', fireBuffer: 'f32',
+  x: 'f32', y: 'f32', vx: 'f32', vy: 'f32', dashTimer: 'f32', dashX: 'f32', dashY: 'f32',
+  stun: 'f32', kx: 'f32', ky: 'f32', charges: 'u8', reloadTimer: 'f32', fireTimer: 'f32', fireBuffer: 'f32', boost: 'f32',
   cdA: 'f32', cdB: 'f32',
 } as const satisfies Record<keyof PilotState, Fields[string]>;
 
 export const ROBOT = {
   slot: 'u8', x: 'pos', y: 'pos', vx: 'vel', vy: 'vel', aim: 'angle', hp: 'hp', maxHp: 'hp', shield: 'hp', flags: 'u8',
 } as const satisfies Fields;
-export const RobotFlag = { ALIVE: 1, DASHING: 2, STUNNED: 4 } as const;
+export const RobotFlag = { ALIVE: 1, DASHING: 2, STUNNED: 4, BOOSTED: 8 } as const;
 export const BOT = {
   kind: 'u8', x: 'pos', y: 'pos', vx: 'vel', vy: 'vel', aim: 'angle', hp: 'hp', maxHp: 'hp', state: 'u8', timer: 'time',
 } as const satisfies Fields;
 export const TURRET = { slot: 'u8', x: 'pos', y: 'pos', aim: 'angle', hp: 'hp' } as const satisfies Fields;
+export const MINE = { slot: 'u8', x: 'pos', y: 'pos', armed: 'u8' } as const satisfies Fields;
 /** Straight-line flight is worked out by the client from its last turning point. */
 export const SHOT = {
   kind: 'u8', owner: 'u16', ox: 'pos', oy: 'pos', vx: 'vel', vy: 'vel', born: 'u32', shot: 'u16', pellet: 'u8',
@@ -41,6 +42,7 @@ export const SHOT = {
 export type RobotRow = RecordOf<typeof ROBOT>;
 export type BotRow = RecordOf<typeof BOT>;
 export type TurretRow = RecordOf<typeof TURRET>;
+export type MineRow = RecordOf<typeof MINE>;
 export type ShotRow = RecordOf<typeof SHOT>;
 
 const EVENTS = {
@@ -52,6 +54,9 @@ const EVENTS = {
   arc: { x: 'pos', y: 'pos', x2: 'pos', y2: 'pos' },
   wave: { ownerId: 'u16', x: 'pos', y: 'pos', radius: 'pos' },
   shield: { ownerId: 'u16', x: 'pos', y: 'pos' },
+  heal: { ownerId: 'u16', x: 'pos', y: 'pos' },
+  boost: { ownerId: 'u16', x: 'pos', y: 'pos' },
+  blast: { x: 'pos', y: 'pos', radius: 'pos' },
 } as const satisfies Record<SimEvent['type'], Fields>;
 const EVENT_TYPES = Object.keys(EVENTS) as SimEvent['type'][];
 
@@ -88,7 +93,7 @@ export function quantizeInput(i: InputCmd): InputCmd {
 export function encodeInput(i: InputCmd): Uint8Array<ArrayBuffer> {
   const w = new Writer();
   const axis = (v: number) => Math.round((Math.max(-1, Math.min(1, v)) + 1) * 100);
-  const buttons = (i.fire ? 1 : 0) | (i.dash ? 2 : 0) | (i.modA ? 4 : 0) | (i.modB ? 8 : 0);
+  const buttons = (i.fire ? 1 : 0) | (i.modA ? 2 : 0) | (i.modB ? 4 : 0);
   writeAll(w, INPUT, { seq: i.seq, move: axis(i.moveX) * 256 + axis(i.moveY), aim: i.aim, buttons });
   return w.finish();
 }
@@ -99,7 +104,7 @@ export function decodeInput(bytes: Uint8Array): InputCmd | null {
   const axis = (v: number) => Math.max(-1, Math.min(1, v / 100 - 1));
   return {
     seq, moveX: axis(move >> 8), moveY: axis(move & 255), aim,
-    fire: !!(buttons & 1), dash: !!(buttons & 2), modA: !!(buttons & 4), modB: !!(buttons & 8),
+    fire: !!(buttons & 1), modA: !!(buttons & 2), modB: !!(buttons & 4),
   };
 }
 
@@ -124,6 +129,7 @@ export interface PublicPlayer {
   outAt: number;
   ready: boolean;
   connected: boolean;
+  inHub: boolean;
   /** Only sent once betting has closed. */
   bet: Bet | null;
 }
@@ -137,6 +143,8 @@ export interface MatchView {
   round: number;
   winsNeeded: number;
   players: PublicPlayer[];
+  /** The next fight is a free-for-all. */
+  ffaNext: boolean;
   duel: Duel | null;
   result: RoundResult | null;
   winner: number;
@@ -156,7 +164,7 @@ export type ServerMessage =
   | { t: 'welcome'; protocol: number; code: string; slot: number; token: string }
   | { t: 'lobby'; code: string; host: number; playing: boolean; seats: LobbySeat[]; settings: MatchSettings }
   | { t: 'match'; match: MatchView; you: PrivateView | null }
-  /** Progress strip while everyone fights apart: seat, health 0-1, bots left. */
+  /** Progress strip while everyone fights apart: seat, health 0-1, bots left (-1: already in the hub). */
   | { t: 'rivals'; rows: [number, number, number][] }
   | { t: 'error'; code: 'full' | 'started' | 'missing' | 'expired' | 'busy' | 'version'; text: string }
   | { t: 'pong'; at: number };

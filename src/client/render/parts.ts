@@ -136,6 +136,10 @@ export interface PartMaterial {
   flash: { value: number };
 }
 
+/** Bots share the outline seat after the eight players, in a hot orange no player wears. */
+export const BOT_MARK = 8;
+export const BOT_OUTLINE = 0xff7a26;
+
 export interface MaterialOpts {
   teamColor?: number;
   /** Player seat. Marked pixels get that player's outline and a rim light; scenery and bots don't. */

@@ -1,3 +1,4 @@
+import { HUB } from '../shared/data/maps';
 import { CHASSIS, type ChassisId } from '../shared/data/parts';
 import {
   decodeInput, MAX_PLAYERS, PROTOCOL,
@@ -5,7 +6,7 @@ import {
 } from '../shared/net/protocol';
 import { AiPilot } from '../shared/sim/aiPilot';
 import type { Arena } from '../shared/sim/arena';
-import { DEFAULT_SETTINGS, Match, type MatchPlayer, type MatchSettings } from '../shared/sim/match';
+import { DEFAULT_SETTINGS, Match, PRICES, type MatchPlayer, type MatchSettings } from '../shared/sim/match';
 import { Rng } from '../shared/sim/rng';
 import { IDLE_INPUT, TICK_RATE, type InputCmd } from '../shared/sim/types';
 import { Replicator } from './replicator';
@@ -246,6 +247,11 @@ export class Room {
       if (!match.player(s.slot)?.out) match.drop(s.slot);
     }
 
+    for (const s of this.seats) {
+      const p = match.player(s.slot);
+      if (p) p.away = !s.ai && !s.conn;
+    }
+
     const inputs = new Map<number, InputCmd>();
     for (const s of this.seats) inputs.set(s.slot, s.ai ? this.aiInput(s, match) : this.nextInput(s));
     match.step(inputs);
@@ -273,12 +279,11 @@ export class Room {
     if (!s.conn) return { ...IDLE_INPUT, aim: s.last.aim };
     let next = s.queue.shift();
     if (!next && ++s.starved > MAX_STARVED) return { ...IDLE_INPUT, aim: s.last.aim };
-    if (!next) return { ...s.last, fire: false, dash: false, modA: false, modB: false };
+    if (!next) return { ...s.last, fire: false, modA: false, modB: false };
     while (s.queue.length > MAX_QUEUE) {
       const newer = s.queue.shift()!;
       next = {
-        ...newer, fire: next.fire || newer.fire, dash: next.dash || newer.dash,
-        modA: next.modA || newer.modA, modB: next.modB || newer.modB,
+        ...newer, fire: next.fire || newer.fire, modA: next.modA || newer.modA, modB: next.modB || newer.modB,
       };
     }
     s.ack = next.seq;
@@ -289,22 +294,26 @@ export class Room {
 
   private aiInput(s: Seat, match: Match): InputCmd {
     const p = match.player(s.slot)!;
-    if (match.phase === 'workshop' && !p.out) this.aiShop(s, match, p);
+    if (p.inHub) return this.aiInHub(s, match, p);
     return p.arena && p.robot?.alive ? s.ai!.think(p.arena, p.robot) : IDLE_INPUT;
   }
 
-  private aiShop(s: Seat, match: Match, p: MatchPlayer): void {
-    if (s.rng.next() > 0.02) return;
+  /** Pick, visit whichever stall is worth it, then wait at the gate. */
+  private aiInHub(s: Seat, match: Match, p: MatchPlayer): InputCmd {
     if (p.picksLeft > 0) {
-      match.pick(s.slot, Math.floor(s.rng.next() * 3));
-      return;
+      if (s.rng.next() < 0.02) match.pick(s.slot, Math.floor(s.rng.next() * 3));
+      return { ...IDLE_INPUT, aim: p.robot!.aim };
     }
     const d = match.duel;
-    if (d && !p.bet && s.slot !== d.a && s.slot !== d.b && p.scrap > 10 && s.rng.next() < 0.6) {
-      match.bet(s.slot, s.rng.next() < 0.5 ? d.a : d.b, Math.max(1, Math.floor(p.scrap / 4)));
-    } else if (match.mode !== 'ffa' && p.lives === 1 && !p.boughtLife) {
-      match.buyLife(s.slot);
-    }
+    const wantsLife = match.mode !== 'ffa' && !p.boughtLife && p.lives <= 2 && p.scrap >= PRICES.extraLife;
+    const wantsBet = d && !p.bet && s.slot !== d.a && s.slot !== d.b && p.scrap > 10 && s.slot % 3 !== 0;
+    const hurry = match.phase === 'workshop' && match.remaining < 4 * TICK_RATE;
+    const kind = hurry ? 'gate' : wantsLife ? 'life' : wantsBet ? 'bookie' : 'gate';
+    if (wantsLife) match.buyLife(s.slot);
+    else if (wantsBet) match.bet(s.slot, s.slot % 2 ? d.a : d.b, Math.max(1, Math.floor(p.scrap / 4)));
+    const at = HUB.stations!.find((o) => o.kind === kind)!;
+    // Spread out instead of piling onto one spot.
+    return s.ai!.goTo(p.arena!, p.robot!, { x: at.x + ((s.slot % 4) - 1.5) * 0.7, y: at.y + (s.slot > 3 ? 0.6 : -0.3) });
   }
 
   // ---- Sending -----------------------------------------------------------
@@ -332,12 +341,12 @@ export class Room {
     const view: MatchView = {
       mode: m.mode, phase: m.phase, wave: m.wave, round: m.round, winsNeeded: m.settings.wins,
       left: Number.isFinite(m.remaining) ? (m.remaining / TICK_RATE) * 1000 : null,
-      duel: m.duel, result: m.result, winner: m.winner,
+      ffaNext: m.ffaNext, duel: m.duel, result: m.result, winner: m.winner,
       players: m.players.map((p) => ({
         slot: p.slot, name: p.name, loadout: p.loadout, wins: p.wins, lives: p.lives, out: p.out, outAt: p.outAt,
         // While bets are open, a rival's scrap would give their stake away.
         scrap: betsOpen ? -1 : p.scrap,
-        ready: p.picksLeft === 0, bet: betsOpen ? null : p.bet,
+        ready: p.ready, inHub: p.inHub, bet: betsOpen ? null : p.bet,
         connected: Boolean(this.seat(p.slot)?.ai || this.seat(p.slot)?.conn),
       })),
     };
@@ -355,7 +364,7 @@ export class Room {
   private sendRivals(m: Match): void {
     const rows = m.players
       .filter((p) => p.arena && p.robot)
-      .map((p): [number, number, number] => [p.slot, Math.round((p.robot!.hp / p.robot!.maxHp) * 100) / 100, m.botsLeft(p.arena!)]);
+      .map((p): [number, number, number] => [p.slot, Math.round((p.robot!.hp / p.robot!.maxHp) * 100) / 100, p.inHub ? -1 : m.botsLeft(p.arena!)]);
     for (const s of this.seats) this.sendTo(s, { t: 'rivals', rows });
   }
 }

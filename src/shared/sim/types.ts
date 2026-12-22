@@ -13,13 +13,12 @@ export interface InputCmd {
   moveY: number;
   aim: number;
   fire: boolean;
-  dash: boolean;
   modA: boolean;
   modB: boolean;
 }
 
 export const IDLE_INPUT: InputCmd = {
-  seq: 0, moveX: 0, moveY: 0, aim: 0, fire: false, dash: false, modA: false, modB: false,
+  seq: 0, moveX: 0, moveY: 0, aim: 0, fire: false, modA: false, modB: false,
 };
 
 /** Everything about your own robot that your client predicts ahead of the server. */
@@ -29,7 +28,6 @@ export interface PilotState {
   vx: number;
   vy: number;
   dashTimer: number;
-  dashCooldown: number;
   dashX: number;
   dashY: number;
   /** Seconds left unable to act. */
@@ -42,6 +40,8 @@ export interface PilotState {
   fireTimer: number;
   /** Remembers a trigger pull briefly so one that lands between shots isn't lost. */
   fireBuffer: number;
+  /** Seconds of Overclock left. */
+  boost: number;
   cdA: number;
   cdB: number;
 }
@@ -96,8 +96,21 @@ export interface Turret {
   damage: number;
 }
 
-export type ProjectileKind = 'rivet' | 'bolt' | 'orb' | 'saw' | 'hook' | 'slug';
-export const PROJECTILE_KINDS: readonly ProjectileKind[] = ['rivet', 'bolt', 'orb', 'saw', 'hook', 'slug'];
+/** A buried charge waiting for someone to step close. */
+export interface Mine {
+  id: number;
+  slot: number;
+  team: number;
+  x: number;
+  y: number;
+  /** Seconds until it can go off. */
+  arming: number;
+  life: number;
+  damage: number;
+}
+
+export type ProjectileKind = 'rivet' | 'bolt' | 'orb' | 'saw' | 'hook' | 'slug' | 'shell' | 'lance' | 'punch' | 'rocket';
+export const PROJECTILE_KINDS: readonly ProjectileKind[] = ['rivet', 'bolt', 'orb', 'saw', 'hook', 'slug', 'shell', 'lance', 'punch', 'rocket'];
 
 /** Flies in straight lines, so clients only need its last turning point (`ox`, `oy`, `born`). */
 export interface Projectile {
@@ -118,6 +131,10 @@ export interface Projectile {
   range: number;
   chains: number;
   bounces: number;
+  pierce: boolean;
+  blast: number;
+  knock: number;
+  pvp: number;
   /** Which trigger pull and pellet made it, so the shooter can match it to a predicted one. */
   shot: number;
   pellet: number;
@@ -133,4 +150,7 @@ export type SimEvent =
   | { type: 'dash'; ownerId: number; x: number; y: number }
   | { type: 'arc'; x: number; y: number; x2: number; y2: number }
   | { type: 'wave'; ownerId: number; x: number; y: number; radius: number }
-  | { type: 'shield'; ownerId: number; x: number; y: number };
+  | { type: 'shield'; ownerId: number; x: number; y: number }
+  | { type: 'heal'; ownerId: number; x: number; y: number }
+  | { type: 'boost'; ownerId: number; x: number; y: number }
+  | { type: 'blast'; x: number; y: number; radius: number };

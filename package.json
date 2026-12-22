@@ -10,7 +10,8 @@
     "build": "vite build",
     "build:server": "esbuild src/server/index.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist-server/index.mjs --log-level=warning --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\"",
     "start": "node dist-server/index.mjs",
-    "test:ws": "npm run --silent build:server && esbuild tests/live/ws.ts --bundle --platform=node --format=esm --external:ws --outfile=dist-tests/live/ws.mjs --log-level=warning && node dist-tests/live/ws.mjs"
+    "test:ws": "npm run --silent build:server && esbuild tests/live/ws.ts --bundle --platform=node --format=esm --external:ws --outfile=dist-tests/live/ws.mjs --log-level=warning && node dist-tests/live/ws.mjs",
+    "sim:balance": "esbuild tests/live/balance.ts --bundle --platform=node --format=esm --outfile=dist-tests/live/balance.mjs --log-level=warning && node dist-tests/live/balance.mjs"
   },
   "dependencies": {
     "@fontsource/jersey-20": "^5.3.1",

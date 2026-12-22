@@ -18,8 +18,8 @@ export interface PilotActions {
 
 export function newPilot(x: number, y: number, stats: Stats): PilotState {
   return {
-    x, y, vx: 0, vy: 0, dashTimer: 0, dashCooldown: 0, dashX: 0, dashY: 0, stun: 0, kx: 0, ky: 0,
-    charges: stats.charges, reloadTimer: 0, fireTimer: 0, fireBuffer: 0, cdA: 0, cdB: 0,
+    x, y, vx: 0, vy: 0, dashTimer: 0, dashX: 0, dashY: 0, stun: 0, kx: 0, ky: 0,
+    charges: stats.charges, reloadTimer: 0, fireTimer: 0, fireBuffer: 0, boost: 0, cdA: 0, cdB: 0,
   };
 }
 
@@ -40,54 +40,7 @@ export function stepPilot(s: PilotState, stats: Stats, input: InputCmd, map: Are
     my /= len;
   }
 
-  s.dashCooldown = Math.max(0, s.dashCooldown - dt);
-  if (input.dash && !stunned && s.dashCooldown <= 0 && s.dashTimer <= 0) {
-    if (len > 0.15) {
-      s.dashX = input.moveX / len;
-      s.dashY = input.moveY / len;
-    } else {
-      s.dashX = Math.cos(input.aim);
-      s.dashY = Math.sin(input.aim);
-    }
-    s.dashTimer = stats.dashTime;
-    s.dashCooldown = stats.dashCooldown;
-    out.dashed = true;
-  }
-
-  if (s.dashTimer > 0) {
-    s.dashTimer = Math.max(0, s.dashTimer - dt);
-    s.vx = s.dashX * stats.dashSpeed;
-    s.vy = s.dashY * stats.dashSpeed;
-  } else {
-    const k = 1 - Math.exp(-ACCEL * dt);
-    s.vx += (mx * stats.speed - s.vx) * k;
-    s.vy += (my * stats.speed - s.vy) * k;
-  }
-  s.x += (s.vx + s.kx) * dt;
-  s.y += (s.vy + s.ky) * dt;
-  const fade = Math.exp(-SHOVE_FADE * dt);
-  s.kx *= fade;
-  s.ky *= fade;
-  resolveCircle(s, stats.radius, map);
-
-  if (s.charges < stats.charges) {
-    s.reloadTimer += dt;
-    if (s.reloadTimer >= stats.reload) {
-      s.reloadTimer -= stats.reload;
-      s.charges++;
-    }
-  } else {
-    s.reloadTimer = 0;
-  }
-  s.fireTimer = Math.max(0, s.fireTimer - dt);
-  s.fireBuffer = input.fire ? FIRE_BUFFER : Math.max(0, s.fireBuffer - dt);
-  if (s.fireBuffer > 0 && s.fireTimer <= 0 && s.charges > 0 && !stunned) {
-    s.fireBuffer = 0;
-    s.fireTimer = stats.interval;
-    s.charges--;
-    out.fired = true;
-  }
-
+  s.boost = Math.max(0, s.boost - dt);
   s.cdA = Math.max(0, s.cdA - dt);
   s.cdB = Math.max(0, s.cdB - dt);
   const [a, b] = stats.modules;
@@ -99,18 +52,64 @@ export function stepPilot(s: PilotState, stats: Stats, input: InputCmd, map: Are
     s.cdB = b.cooldown;
     out.modB = true;
   }
+  for (const m of [out.modA && a, out.modB && b]) {
+    if (!m) continue;
+    if (m.id === 'overclock') s.boost = m.power;
+    if (m.id !== 'dash') continue;
+    // Follows the stick, or the aim when standing still.
+    s.dashX = len > 0.15 ? input.moveX / len : Math.cos(input.aim);
+    s.dashY = len > 0.15 ? input.moveY / len : Math.sin(input.aim);
+    s.dashTimer = stats.dashTime * m.power;
+    out.dashed = true;
+  }
+
+  if (s.dashTimer > 0) {
+    s.dashTimer = Math.max(0, s.dashTimer - dt);
+    s.vx = s.dashX * stats.dashSpeed;
+    s.vy = s.dashY * stats.dashSpeed;
+  } else {
+    const speed = stats.speed * (s.boost > 0 ? 1.25 : 1);
+    const k = 1 - Math.exp(-ACCEL * dt);
+    s.vx += (mx * speed - s.vx) * k;
+    s.vy += (my * speed - s.vy) * k;
+  }
+  s.x += (s.vx + s.kx) * dt;
+  s.y += (s.vy + s.ky) * dt;
+  const fade = Math.exp(-SHOVE_FADE * dt);
+  s.kx *= fade;
+  s.ky *= fade;
+  resolveCircle(s, stats.radius, map);
+
+  if (s.charges < stats.charges) {
+    s.reloadTimer += dt * (s.boost > 0 ? 1.8 : 1);
+    if (s.reloadTimer >= stats.reload) {
+      s.reloadTimer -= stats.reload;
+      s.charges++;
+    }
+  } else {
+    s.reloadTimer = 0;
+  }
+  s.fireTimer = Math.max(0, s.fireTimer - dt);
+  s.fireBuffer = input.fire ? FIRE_BUFFER : Math.max(0, s.fireBuffer - dt);
+  if (s.fireBuffer > 0 && s.fireTimer <= 0 && s.charges > 0 && !stunned) {
+    s.fireBuffer = 0;
+    s.fireTimer = stats.interval * (s.boost > 0 ? 0.75 : 1);
+    s.charges--;
+    out.fired = true;
+  }
+
   return out;
 }
 
 export interface ShotSpec {
-  kind: 'rivet' | 'orb' | 'saw';
+  kind: 'rivet' | 'orb' | 'saw' | 'shell' | 'lance' | 'punch';
   x: number;
   y: number;
   vx: number;
   vy: number;
 }
 
-const SHOT_KIND = { rivet: 'rivet', arc: 'orb', saw: 'saw' } as const;
+const SHOT_KIND = { rivet: 'rivet', arc: 'orb', saw: 'saw', shell: 'shell', lance: 'lance', fist: 'punch' } as const;
 
 /** The projectiles one trigger pull makes. Shared so a client can draw its own shots at once. */
 export function weaponShots(stats: Stats, x: number, y: number, aim: number): ShotSpec[] {
@@ -130,5 +129,5 @@ export function weaponShots(stats: Stats, x: number, y: number, aim: number): Sh
 
 /** While a round counts down you can look around but not act. */
 export function frozenInput(input: InputCmd): InputCmd {
-  return { ...input, moveX: 0, moveY: 0, fire: false, dash: false, modA: false, modB: false };
+  return { ...input, moveX: 0, moveY: 0, fire: false, modA: false, modB: false };
 }

@@ -1,8 +1,8 @@
-import { FOUNDRY } from '../../shared/data/maps';
+import { MAPS, type ArenaMap } from '../../shared/data/maps';
 import type { Stats } from '../../shared/data/parts';
 import {
-  BOT, HEADER, HeaderFlag, NO_STEAM, quantizeInput, readEvents, ROBOT, SELF, SHOT, TURRET,
-  type BotRow, type RobotRow, type ShotRow, type TurretRow,
+  BOT, HEADER, HeaderFlag, MINE, NO_STEAM, quantizeInput, readEvents, ROBOT, SELF, SHOT, TURRET,
+  type BotRow, type MineRow, type RobotRow, type ShotRow, type TurretRow,
 } from '../../shared/net/protocol';
 import { Reader, readAll, TableReader } from '../../shared/net/schema';
 import { insideBlock } from '../../shared/sim/geometry';
@@ -15,6 +15,7 @@ interface Snapshot {
   robots: ReadonlyMap<number, RobotRow>;
   bots: ReadonlyMap<number, BotRow>;
   turrets: ReadonlyMap<number, TurretRow>;
+  mines: ReadonlyMap<number, MineRow>;
   shots: ReadonlyMap<number, ShotRow>;
 }
 
@@ -46,6 +47,7 @@ export interface FightView {
   robots: Map<number, RobotRow>;
   bots: Map<number, BotRow>;
   turrets: ReadonlyMap<number, TurretRow>;
+  mines: ReadonlyMap<number, MineRow>;
   shots: DrawnShot[];
   /** Everything that became visible since the last frame. */
   events: SimEvent[];
@@ -57,8 +59,8 @@ const KEEP = 40;
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
 const lerpAngle = (a: number, b: number, k: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
 
-function solidAt(x: number, y: number): boolean {
-  return x < 0 || y < 0 || x > FOUNDRY.width || y > FOUNDRY.height || FOUNDRY.blocks.some((b) => insideBlock(b, x, y));
+function solidAt(map: ArenaMap, x: number, y: number): boolean {
+  return x < 0 || y < 0 || x > map.width || y > map.height || map.blocks.some((b) => insideBlock(b, x, y));
 }
 
 /**
@@ -67,6 +69,7 @@ function solidAt(x: number, y: number): boolean {
  */
 export class Fight {
   readonly arenaId: number;
+  readonly map: ArenaMap;
   selfId = 0;
   frozen = true;
   /** Inputs waiting on the server; steers how fast we send. */
@@ -78,6 +81,7 @@ export class Fight {
   private readonly robots = new TableReader(ROBOT);
   private readonly bots = new TableReader(BOT);
   private readonly turrets = new TableReader(TURRET);
+  private readonly mines = new TableReader(MINE);
   private readonly shots = new TableReader(SHOT);
   private snaps: Snapshot[] = [];
   private events: { tick: number; e: SimEvent }[] = [];
@@ -96,8 +100,11 @@ export class Fight {
   /** Predicted shots that already ended here, so the server's delayed copy isn't drawn again. */
   private readonly spent = new Map<number, number>();
 
-  constructor(arenaId: number, readonly stats: Stats | null) {
-    this.arenaId = arenaId;
+  /** `first` is the packet that introduced this arena. `stats` may change while in the hub. */
+  constructor(first: Uint8Array, public stats: Stats | null) {
+    const h = readAll(new Reader(first), HEADER);
+    this.arenaId = h.arenaId;
+    this.map = MAPS[h.map];
   }
 
   static idOf(bytes: Uint8Array): number {
@@ -108,14 +115,14 @@ export class Fight {
     const r = new Reader(bytes);
     const h = readAll(r, HEADER);
     if (h.flags & HeaderFlag.FULL) {
-      for (const t of [this.robots, this.bots, this.turrets, this.shots]) t.reset();
+      for (const t of [this.robots, this.bots, this.turrets, this.mines, this.shots]) t.reset();
       this.snaps = [];
       this.offsets = [];
     }
     const server = h.flags & HeaderFlag.HAS_SELF ? (readAll(r, SELF) as PilotState) : null;
     this.snaps.push({
       tick: h.tick, steam: h.steam === NO_STEAM ? Infinity : h.steam / 10,
-      robots: this.robots.read(r), bots: this.bots.read(r), turrets: this.turrets.read(r), shots: this.shots.read(r),
+      robots: this.robots.read(r), bots: this.bots.read(r), turrets: this.turrets.read(r), mines: this.mines.read(r), shots: this.shots.read(r),
     });
     if (this.snaps.length > KEEP) this.snaps.shift();
     for (const e of readEvents(r)) this.events.push({ tick: h.tick, e });
@@ -151,7 +158,7 @@ export class Fight {
     }
     const before = this.self;
     const now = { ...server };
-    for (const i of this.pending) stepPilot(now, this.stats, this.frozen ? frozenInput(i) : i, FOUNDRY, DT);
+    for (const i of this.pending) stepPilot(now, this.stats, this.frozen ? frozenInput(i) : i, this.map, DT);
     if (before && this.previous) {
       const dx = before.x - now.x;
       const dy = before.y - now.y;
@@ -179,7 +186,7 @@ export class Fight {
     this.pending.push(input);
     if (this.pending.length > 90) this.pending.shift();
     this.previous = { ...this.self };
-    const act = stepPilot(this.self, this.stats, this.frozen ? frozenInput(input) : input, FOUNDRY, DT);
+    const act = stepPilot(this.self, this.stats, this.frozen ? frozenInput(input) : input, this.map, DT);
     if (act.dashed) this.localActions.push({ type: 'dashed' });
     if (act.fired) {
       this.localActions.push({ type: 'fired', aim: input.aim });
@@ -227,7 +234,7 @@ export class Fight {
     this.events = this.events.filter((x) => x.tick > this.shownTick + 0.5);
     return {
       tick: this.shownTick, steam: b.steam, frozen: this.frozen, selfId: this.selfId, self,
-      robots, bots, turrets: b.turrets, shots, events: due,
+      robots, bots, turrets: b.turrets, mines: b.mines, shots, events: due,
     };
   }
 
@@ -270,10 +277,10 @@ export class Fight {
       if (g.confirmed !== null && !latest.shots.has(g.confirmed)) return end();
       if (Math.hypot(g.vx, g.vy) * g.age > g.range) return end();
       // Bouncing shots hand over to the server's path at the first wall.
-      if (solidAt(x, y)) return g.kind === 'saw' ? false : end();
+      if (solidAt(this.map, x, y)) return g.kind === 'saw' ? false : end();
       const touches = (e: { x: number; y: number }, r: number) => Math.hypot(e.x - x, e.y - y) < r;
-      if (g.kind !== 'saw') {
-        for (const e of bots.values()) if (e.state !== 0 && touches(e, 0.55)) return end();
+      if (!this.stats?.pierce) {
+        for (const e of bots.values()) if (e.state !== 0 && touches(e, 0.7)) return end();
         for (const [id, e] of robots) if (id !== this.selfId && e.flags & 1 && touches(e, 0.7)) return end();
       }
       out.push({ id: -g.key - 1, owner: this.selfId, kind: g.kind, x, y, vx: g.vx, vy: g.vy });

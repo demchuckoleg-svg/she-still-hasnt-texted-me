@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ArenaMap, Block } from '../../shared/data/maps';
+import type { ArenaMap, Block, StationKind } from '../../shared/data/maps';
 import { makePartMaterial, METAL, PartBuilder } from './parts';
 
 /** Scenery wears duller metals than robots do, so bright brass always means a player. */
@@ -185,6 +185,23 @@ function buildBlock(b: PartBuilder, blk: Block): void {
   }
 }
 
+/** Market stall: counter, posts and a striped awning in the colour of what it sells. */
+function buildStall(b: PartBuilder, blk: Block, color: number): void {
+  const cx = blk.x + blk.w / 2;
+  const cz = blk.y + blk.h / 2;
+  b.box(blk.w, 0.8, 0.8, cx, 0.4, cz, M.leather);
+  b.box(blk.w + 0.1, 0.1, 0.95, cx, 0.84, cz, METAL.brass);
+  for (const x of [blk.x + 0.1, blk.x + blk.w - 0.1]) b.cyl(0.07, 0.07, 2.1, x, 1.05, cz - 0.35, METAL.brass);
+  for (let i = 0; i < blk.w * 2; i++) {
+    b.box(0.5, 0.08, 1.2, blk.x + 0.25 + i * 0.5, 2.1, cz - 0.05, i % 2 ? 0xe9dcc6 : color, { rx: 0.35 });
+  }
+  b.ball(0.16, cx - blk.w * 0.3, 1.02, cz, color, { glow: 0.7 });
+  b.gear(0.24, 8, 0.08, cx + blk.w * 0.05, 1.1, cz, METAL.gold);
+  b.cyl(0.1, 0.13, 0.3, cx + blk.w * 0.33, 1.02, cz, METAL.copper);
+}
+
+export const STATION_COLOR: Record<StationKind, number> = { parts: 0xffb03a, life: 0x5dff8a, bookie: 0xc06bff, gate: 0x4ff2ff };
+
 function buildWalls(b: PartBuilder, map: ArenaMap): void {
   const { width: w, height: h } = map;
   // Back wall is tall and detailed; the front one stays low so it never hides the fight.
@@ -250,7 +267,9 @@ export class ArenaScene {
     this.scene.add(floor);
 
     const builder = new PartBuilder();
+    let stall = 0;
     for (const blk of map.blocks) {
+      if (blk.kind === 'stall') buildStall(builder, blk, STATION_COLOR[map.stations![stall++].kind]);
       buildBlock(builder, blk);
       if (blk.kind === 'boiler') this.vents.push(new THREE.Vector3(blk.x + 1, 3, blk.y + 1));
       if (blk.kind === 'pylon') {
@@ -258,6 +277,15 @@ export class ArenaScene {
         light.position.set(blk.x + 0.5, 1.7, blk.y + blk.h / 2);
         this.flicker.push(light);
         this.scene.add(light);
+      }
+    }
+    for (const s of map.stations ?? []) {
+      const pad = new THREE.MeshBasicMaterial({ color: new THREE.Color(STATION_COLOR[s.kind]).multiplyScalar(1.1) });
+      for (const [inner, outer] of [[s.radius - 0.14, s.radius], [s.radius - 0.42, s.radius - 0.34]]) {
+        const ring = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 40), pad);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(s.x, 0.04, s.y);
+        this.scene.add(ring);
       }
     }
     buildWalls(builder, map);

@@ -104,7 +104,9 @@ input.code { text-align: center; letter-spacing: 6px; }
 .shop { display: flex; gap: 6px; }
 .shop button { flex: 1; font-size: 19px; }
 
-.duel { left: max(16px, env(safe-area-inset-left)); bottom: 16px; width: min(440px, 46vw); padding: 10px 12px; }
+.counter { bottom: max(14px, env(safe-area-inset-bottom)); left: 0; right: 0; margin: 0 auto; width: min(460px, 48vw); padding: 10px 12px; }
+.counter .go { width: 100%; }
+.hud small { display: block; font-size: 20px; color: #ff8a75; margin-top: 2px; }
 .versus { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
 .fighter { background: var(--ink); border-top: 5px solid var(--c); padding: 5px 8px; }
 .fighter strong { font-weight: 400; font-size: 22px; }
@@ -134,7 +136,7 @@ button.quiet { background: none; box-shadow: inset 0 0 0 2px #7d5526; color: var
 
 @media (orientation: portrait) {
   .side { top: auto; bottom: max(12px, env(safe-area-inset-bottom)); left: 0; right: 0; margin: 0 auto; width: min(440px, 100% - 24px); max-height: 62%; }
-  .duel { top: 84px; bottom: auto; left: 0; right: 0; margin: 0 auto; width: min(440px, 100% - 24px); }
+  .counter { bottom: 290px; width: min(440px, 100% - 24px); }
   .strip { width: 116px; }
   .hud, .hud.beside { left: 124px; right: 8px; }
 }
@@ -160,5 +162,9 @@ button.quiet { background: none; box-shadow: inset 0 0 0 2px #7d5526; color: var
   .banner h2 { font-size: 36px; }
   .strip div { font-size: 15px; }
   .strip em { display: none; }
-  .duel .build, .duel > p { display: none; }
+  .counter .build { display: none; }
 }
+
+.mute { position: fixed; right: max(10px, env(safe-area-inset-right)); top: max(6px, env(safe-area-inset-top)); min-height: 36px; padding: 0 10px; font-size: 17px; background: rgba(26, 17, 19, 0.6); }
+.mute[aria-pressed="true"] { background: rgba(26, 17, 19, 0.6); color: #9a8d80; box-shadow: inset 0 0 0 2px #7d5526; }
+#app:has(.side:not([hidden])) .mute { right: auto; left: max(10px, env(safe-area-inset-left)); top: auto; bottom: 10px; }

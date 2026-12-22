@@ -1,7 +1,7 @@
-import { BOLT_RANGE, BOLT_SPEED, BOTS, LUNGE_SPEED, LUNGE_TIME } from '../data/bots';
+import { BOLT_RANGE, BOMB_RADIUS, BOLT_SPEED, BOTS, LUNGE_SPEED, LUNGE_TIME, SLAM_RADIUS } from '../data/bots';
 import type { Arena } from './arena';
 import { angleDelta, hasLineOfSight, resolveCircle } from './geometry';
-import type { Bot, Robot } from './types';
+import { BOT_TEAM, type Bot, type Robot } from './types';
 
 function nearestRobot(arena: Arena, bot: Bot): Robot | null {
   let best: Robot | null = null;
@@ -31,7 +31,11 @@ function turnTo(bot: Bot, angle: number, rate: number, dt: number): void {
 }
 
 export function stepBot(arena: Arena, bot: Bot, dt: number): void {
-  const def = BOTS[bot.kind];
+  const base = BOTS[bot.kind];
+  // The boss loses its temper at half health.
+  const angry = bot.kind === 'golem' && bot.hp < bot.maxHp / 2;
+  const def = angry ? { ...base, speed: base.speed * 1.45, windup: base.windup * 0.65, recover: base.recover * 0.5 } : base;
+  if (bot.kind === 'dummy') return;
   bot.timer = Math.max(0, bot.timer - dt);
   if (bot.state === 'spawn') {
     if (bot.timer <= 0) bot.state = 'move';
@@ -73,8 +77,14 @@ export function stepBot(arena: Arena, bot: Bot, dt: number): void {
           bot.hasHit = false;
           bot.vx = Math.cos(bot.aim) * LUNGE_SPEED;
           bot.vy = Math.sin(bot.aim) * LUNGE_SPEED;
+        } else if (bot.kind === 'bomber') {
+          bot.hp = 0;
+          arena.events.push({ type: 'death', targetId: bot.id, x: bot.x, y: bot.y, big: 0 });
+          arena.explode(bot.x, bot.y, BOMB_RADIUS, bot.damage, BOT_TEAM, null, true);
         } else {
-          arena.fireBolt(bot, BOLT_SPEED, BOLT_RANGE);
+          if (bot.kind === 'gunner') arena.fireBolt(bot, BOLT_SPEED, BOLT_RANGE);
+          else if (dist < SLAM_RADIUS) arena.explode(bot.x, bot.y, SLAM_RADIUS, bot.damage, BOT_TEAM, null);
+          else for (const turn of angry ? [-0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75] : [-0.5, -0.25, 0, 0.25, 0.5]) arena.fireBolt(bot, BOLT_SPEED * 0.85, BOLT_RANGE, turn);
           bot.state = 'recover';
           bot.timer = def.recover;
         }
@@ -83,7 +93,9 @@ export function stepBot(arena: Arena, bot: Bot, dt: number): void {
         if (!bot.hasHit) {
           for (const r of arena.robots) {
             if (!r.alive || Math.hypot(r.x - bot.x, r.y - bot.y) > def.radius + r.stats.radius + 0.1) continue;
-            arena.damageRobot(r, bot.damage, bot.aim, null);
+            if (arena.damageRobot(r, bot.damage, bot.aim, null) && r.stats.barbs > 0) {
+              arena.damageBot(bot, bot.damage * r.stats.barbs, bot.aim + Math.PI, r);
+            }
             bot.hasHit = true;
             break;
           }

@@ -1,3 +1,4 @@
+import type { ModuleId } from '../../shared/data/parts';
 import type { InputCmd } from '../../shared/sim/types';
 
 export interface StickView {
@@ -18,8 +19,7 @@ export interface AimAssist {
 
 const STICK_RADIUS = 58;
 const KNOB_DEADZONE = 0.22;
-const DASH_RADIUS = 38;
-const MODULE_RADIUS = 34;
+const MODULE_RADIUS = 40;
 /** Ticks a released aim is held, so a buffered shot still goes where you pointed. */
 const AIM_HOLD = 7;
 
@@ -45,25 +45,23 @@ export class Input {
   private mouseDown = false;
   private readonly move = newStick();
   private readonly attack = newStick();
-  /** Module buttons: tap to use, or drag off them to aim. */
-  private readonly modules = [newStick(), newStick()] as const;
+  /** Ability buttons: tap to use, or drag off them to aim. */
+  private readonly modules: TouchStick[] = [newStick(), newStick()];
   private readonly moduleQueued = [false, false];
-  /** Which module buttons exist for the current build. */
-  moduleCount = [false, false];
+  /** Abilities on the current build, in button order. */
+  abilities: (ModuleId | null)[] = [null, null];
   private aimHold = 0;
+  /** Direction a dash button was dragged, used for one tick. */
+  private dashTo: number | null = null;
   private fireQueued = false;
-  private dashQueued = false;
   private aim = 0;
   private seq = 0;
 
   constructor(surface: HTMLElement, private readonly assist: AimAssist) {
     window.addEventListener('keydown', (e) => {
       if (!this.enabled) return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        if (!e.repeat) this.dashQueued = true;
-      }
-      if (e.code === 'KeyQ' && !e.repeat) this.moduleQueued[0] = true;
+      if (e.code === 'Space') e.preventDefault();
+      if ((e.code === 'Space' || e.code === 'KeyQ') && !e.repeat) this.moduleQueued[0] = true;
       if (e.code === 'KeyE' && !e.repeat) this.moduleQueued[1] = true;
       this.keys.add(e.code);
     });
@@ -78,7 +76,8 @@ export class Input {
 
   reset(): void {
     this.keys.clear();
-    this.mouseDown = this.fireQueued = this.dashQueued = false;
+    this.mouseDown = this.fireQueued = false;
+    this.dashTo = null;
     Object.assign(this.move, newStick());
     Object.assign(this.attack, newStick());
     this.modules.forEach((m) => Object.assign(m, newStick()));
@@ -90,18 +89,11 @@ export class Input {
     return { x: window.innerWidth - 120, y: window.innerHeight - 115 };
   }
 
-  dashButton(): { x: number; y: number; radius: number } {
-    const upright = window.innerWidth < window.innerHeight;
-    return upright
-      ? { x: window.innerWidth - 70, y: window.innerHeight - 232, radius: DASH_RADIUS }
-      : { x: window.innerWidth - 238, y: window.innerHeight - 70, radius: DASH_RADIUS };
-  }
-
   moduleButton(i: number): { x: number; y: number; radius: number } {
     const upright = window.innerWidth < window.innerHeight;
     return upright
-      ? { x: window.innerWidth - 160 - i * 82, y: window.innerHeight - 232, radius: MODULE_RADIUS }
-      : { x: window.innerWidth - (i ? 118 : 206), y: window.innerHeight - (i ? 232 : 184), radius: MODULE_RADIUS };
+      ? { x: window.innerWidth - 70 - i * 96, y: window.innerHeight - 236, radius: MODULE_RADIUS }
+      : { x: window.innerWidth - (i ? 208 : 238), y: window.innerHeight - (i ? 172 : 68), radius: MODULE_RADIUS };
   }
 
   moveStick(): StickView {
@@ -133,19 +125,15 @@ export class Input {
       this.mouseX = e.clientX;
       this.mouseY = e.clientY;
       if (e.button === 0 && this.enabled) this.mouseDown = true;
+      if (e.button === 2 && this.enabled) this.moduleQueued[1] = true;
       return;
     }
     this.touchMode = true;
     if (!this.enabled) return;
-    const dash = this.dashButton();
-    if (Math.hypot(e.clientX - dash.x, e.clientY - dash.y) < dash.radius + 10) {
-      this.dashQueued = true;
-      return;
-    }
     for (const i of [0, 1]) {
       const b = this.moduleButton(i);
       const s = this.modules[i];
-      if (!this.moduleCount[i] || s.pointer !== null || Math.hypot(e.clientX - b.x, e.clientY - b.y) > b.radius + 8) continue;
+      if (!this.abilities[i] || s.pointer !== null || Math.hypot(e.clientX - b.x, e.clientY - b.y) > b.radius + 8) continue;
       Object.assign(s, newStick(), { pointer: e.pointerId, baseX: e.clientX, baseY: e.clientY });
       return;
     }
@@ -179,11 +167,16 @@ export class Input {
     for (const s of [this.attack, ...this.modules]) {
       if (s.pointer !== e.pointerId) continue;
       const held = Math.hypot(s.dx, s.dy) >= KNOB_DEADZONE;
-      if (!cancelled && (held || !s.dragged)) {
+      const ability = this.modules.indexOf(s);
+      if (!cancelled && (held || !s.dragged) && this.abilities[ability] === 'dash') {
+        // Dragging picks the way out; a tap just follows your movement.
+        this.dashTo = held ? Math.atan2(s.dy, s.dx) : null;
+        this.moduleQueued[ability] = true;
+      } else if (!cancelled && (held || !s.dragged)) {
         this.aim = held ? Math.atan2(s.dy, s.dx) : (this.assist.autoAim() ?? this.aim);
         this.aimHold = AIM_HOLD;
         if (s === this.attack) this.fireQueued = true;
-        else this.moduleQueued[this.modules.indexOf(s)] = true;
+        else this.moduleQueued[ability] = true;
       }
       // Dragging back to the middle before letting go cancels the shot.
       Object.assign(s, newStick());
@@ -210,11 +203,16 @@ export class Input {
     } else {
       this.aim = this.assist.screenAngle(this.mouseX, this.mouseY);
     }
+    if (this.dashTo !== null) {
+      moveX = Math.cos(this.dashTo);
+      moveY = Math.sin(this.dashTo);
+      this.dashTo = null;
+    }
     const cmd: InputCmd = {
-      seq: ++this.seq, moveX, moveY, aim: this.aim, fire: this.fireQueued || this.mouseDown, dash: this.dashQueued,
+      seq: ++this.seq, moveX, moveY, aim: this.aim, fire: this.fireQueued || this.mouseDown,
       modA: this.moduleQueued[0], modB: this.moduleQueued[1],
     };
-    this.fireQueued = this.dashQueued = false;
+    this.fireQueued = false;
     this.moduleQueued.fill(false);
     return cmd;
   }

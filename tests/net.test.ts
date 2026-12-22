@@ -3,12 +3,13 @@ import { test } from 'node:test';
 import { Fight, type FightView } from '../src/client/net/fight';
 import { Replicator } from '../src/server/replicator';
 import { Room, type Connection } from '../src/server/room';
-import { FOUNDRY } from '../src/shared/data/maps';
+import { FOUNDRY, HUB } from '../src/shared/data/maps';
 import { computeStats, starterLoadout } from '../src/shared/data/parts';
 import { decodeInput, encodeInput, type MatchView, type ServerMessage } from '../src/shared/net/protocol';
 import { Reader, TableReader, TableWriter, Writer } from '../src/shared/net/schema';
 import { AiPilot } from '../src/shared/sim/aiPilot';
 import { Arena } from '../src/shared/sim/arena';
+import type { Match } from '../src/shared/sim/match';
 import { Rng } from '../src/shared/sim/rng';
 import { IDLE_INPUT, type InputCmd } from '../src/shared/sim/types';
 
@@ -36,7 +37,7 @@ test('change-only updates rebuild the exact state', () => {
 });
 
 test('inputs survive the trip and junk is rejected', () => {
-  const i: InputCmd = { seq: 70000, moveX: -1, moveY: 0.5, aim: 1.2, fire: true, dash: false, modA: false, modB: true };
+  const i: InputCmd = { seq: 70000, moveX: -1, moveY: 0.5, aim: 1.2, fire: true, modA: false, modB: true };
   const back = decodeInput(encodeInput(i))!;
   assert.deepEqual({ ...back, aim: 0 }, { ...i, aim: 0 });
   assert.ok(Math.abs(back.aim - 1.2) < 0.001);
@@ -48,7 +49,7 @@ test('inputs survive the trip and junk is rejected', () => {
 function playOverLink(delayTicks: number, jitter: number): { worst: number; shots: number } {
   const rng = new Rng(11);
   const arena = new Arena(FOUNDRY, 2);
-  const stats = computeStats({ ...starterLoadout('scout'), modules: [{ id: 'turret', level: 1 }, null] });
+  const stats = computeStats({ ...starterLoadout('scout'), modules: [{ id: 'turret', level: 1 }, { id: 'dash', level: 1 }] });
   const me = arena.addRobot(0, stats, 15, 13);
   const rep = new Replicator();
   const pilot = new AiPilot(4);
@@ -75,14 +76,14 @@ function playOverLink(delayTicks: number, jitter: number): { worst: number; shot
       last = next;
       ack = next.seq;
     }
-    arena.step(new Map([[me.id, next ?? { ...last, fire: false, dash: false, modA: false, modB: false }]]));
+    arena.step(new Map([[me.id, next ?? { ...last, fire: false, modA: false, modB: false }]]));
     me.hp = me.maxHp;
     rep.collect(arena, arena.events);
     arena.events.length = 0;
     send(down, 'down', t, rep.write(arena, me, ack, queue.length));
     while (down[0]?.at <= t) {
       const data = down.shift()!.data;
-      fight ??= new Fight(Fight.idOf(data), stats);
+      fight ??= new Fight(data, stats);
       fight.receive(data, (t * 1000) / 30);
       if (t > 60) worst = Math.max(worst, fight.lastCorrection);
     }
@@ -187,6 +188,9 @@ test('rival bets and scrap stay secret until the duel starts', () => {
   };
   let m = run((v) => v.phase === 'workshop' && v.players.some((p) => p.slot === 0 && p.scrap > 1));
   const bettor = m.players.find((p) => p.slot !== m.duel!.a && p.slot !== m.duel!.b)!.slot;
+  const bookie = HUB.stations!.find((o) => o.kind === 'bookie')!;
+  const { match } = room as unknown as { match: Match };
+  Object.assign(match.player(bettor)!.robot!, { x: bookie.x, y: bookie.y });
   room.onMessage(bettor, { t: 'bet', on: m.duel!.a, amount: 2 });
   room.step();
   assert.deepEqual(conns[bettor].last('match')!.you!.bet, { on: m.duel!.a, amount: 2 });

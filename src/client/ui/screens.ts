@@ -1,7 +1,9 @@
 import { CHASSIS, CHASSIS_IDS, computeStats, MAX_LEVEL, MODULES, WEAPONS, type ChassisId } from '../../shared/data/parts';
 import { CODE_LENGTH, MAX_PLAYERS, type PublicPlayer } from '../../shared/net/protocol';
+import type { Station } from '../../shared/data/maps';
 import { offerText, type Offer } from '../../shared/sim/draft';
-import { modeFor, PRICES, START_LIVES, type Mode } from '../../shared/sim/match';
+import { isBossWave, modeFor, PRICES, START_LIVES, type Mode } from '../../shared/sim/match';
+import type { Sound } from '../audio';
 import type { Session } from '../net/session';
 import { cssColor, fill, h, store } from './dom';
 
@@ -17,7 +19,6 @@ export class Screens {
   private name: string;
   private code = '';
   private readonly panel = h('section', { class: 'panel side' });
-  private readonly duelBox = h('section', { class: 'panel duel', 'aria-live': 'polite' });
   private readonly hud = h('div', { class: 'hud', role: 'status' });
   private readonly strip = h('div', { class: 'strip' });
   private readonly banner = h('div', { class: 'banner', role: 'status' });
@@ -25,15 +26,28 @@ export class Screens {
   private readonly timer = h('i', {});
   private drawn = '';
   private shownPhase = '';
+  private station: Station | null = null;
+  /** Buy or bet box for the stall you are standing at. */
+  private readonly counter = h('section', { class: 'panel counter' });
+  private counterKey = '';
 
-  constructor(app: HTMLElement, private readonly s: Session) {
+  constructor(app: HTMLElement, private readonly s: Session, sound: Sound) {
     this.name = store.get('local', 'name') ?? '';
     const saved = store.get('local', 'chassis') as ChassisId | null;
     if (saved && CHASSIS_IDS.includes(saved)) this.chassis = saved;
     this.code = (new URLSearchParams(location.search).get('room') ?? '').toUpperCase().slice(0, CODE_LENGTH);
     const rotate = h('div', { class: 'rotate' }, h('p', {}, 'Turn your phone sideways for the best view'),
       h('button', { onclick: () => rotate.remove() }, 'Play upright'));
-    app.append(this.strip, this.hud, this.banner, this.duelBox, this.panel, this.notice, rotate);
+    const mute = h('button', { class: 'mute quiet', 'aria-pressed': sound.muted, onclick: () => {
+      sound.toggle();
+      label();
+    } });
+    const label = () => {
+      mute.textContent = sound.muted ? 'Sound off' : 'Sound on';
+      mute.setAttribute('aria-pressed', String(sound.muted));
+    };
+    label();
+    app.append(mute, this.strip, this.hud, this.banner, this.counter, this.panel, this.notice, rotate);
   }
 
   private save(): void {
@@ -45,7 +59,9 @@ export class Screens {
   refresh(): void {
     const { s } = this;
     const m = s.match;
-    const inFight = m !== null && m.phase !== 'workshop' && m.phase !== 'podium';
+    const me = m?.players.find((p) => p.slot === s.slot);
+    const picking = Boolean(m && me?.inHub && s.you && s.you.picksLeft > 0);
+    const inFight = m !== null && m.phase !== 'podium';
     // Skip identical redraws, so a tap never lands on a button that is being replaced.
     const key = JSON.stringify([s.status, s.error, s.lobby, m && { ...m, left: 0 }, s.you, s.slot, this.chassis]);
     if (key === this.drawn) return;
@@ -53,27 +69,31 @@ export class Screens {
 
     this.notice.hidden = s.status !== 'reconnecting' && s.status !== 'connecting';
     fill(this.notice, s.status === 'reconnecting' ? 'Connection lost. Getting you back in...' : 'Connecting...');
-    this.panel.hidden = inFight || (!m && !s.lobby && s.status === 'reconnecting');
+    this.panel.hidden = (inFight && !picking) || (!m && !s.lobby && s.status === 'reconnecting');
     this.hud.hidden = !m || m.phase === 'podium';
     this.strip.hidden = !m || m.phase === 'podium';
-    this.duelBox.hidden = !(m?.phase === 'workshop' && m.duel);
     this.banner.hidden = true;
 
     if (m?.phase === 'podium') this.podium();
-    else if (m?.phase === 'workshop') this.workshop();
+    else if (picking) this.workshop();
     else if (!m && s.lobby) this.lobby();
     else if (!m) this.home();
-    const phase = m?.phase ?? (s.lobby ? 'lobby' : 'home');
+    const phase = picking ? 'pick' : m?.phase ?? (s.lobby ? 'lobby' : 'home');
     if (phase !== this.shownPhase) this.panel.scrollTop = 0;
     this.shownPhase = phase;
     this.hud.classList.toggle('beside', !this.panel.hidden);
-    if (!this.duelBox.hidden) this.duel();
     if (m) this.scoreboard();
     if (inFight) this.fightText();
   }
 
-  /** Per-frame bits: countdown and the race strip. */
-  frame(now: number): void {
+  get panelOpen(): boolean {
+    return !this.panel.hidden;
+  }
+
+  /** Per-frame bits: countdown, the race strip and the stall you are at. */
+  frame(now: number, station: Station | null): void {
+    this.station = station;
+    this.drawCounter();
     const { deadline, match } = this.s;
     const text = deadline === null || !match ? '' : String(Math.max(0, Math.ceil((deadline - now) / 1000)));
     if (this.timer.textContent !== text) this.timer.textContent = text;
@@ -83,7 +103,7 @@ export class Screens {
         if (!row) continue;
         row.style.setProperty('--hp', String(hp));
         const left = row.querySelector('em');
-        const label = hp <= 0 ? 'down' : bots ? `${bots} left` : 'clear';
+        const label = bots < 0 ? 'in the hub' : hp <= 0 ? 'down' : bots ? `${bots} left` : 'clear';
         if (left && left.textContent !== label) left.textContent = label;
       }
     }
@@ -193,10 +213,12 @@ export class Screens {
     const text = offerText(o);
     const l = me.loadout;
     const swap = o.kind === 'weapon' && o.id !== l.weapon;
-    const upgrade = o.level > 1 && !swap;
-    const tag = swap ? `Replaces ${WEAPONS[l.weapon].name}` : o.kind === 'cog' ? 'Cog' : o.kind === 'module' ? 'Module' : 'Weapon';
+    const upgrade = o.level > 1 && !swap && !(o.kind === 'module' && o.replaces);
+    const tag = swap ? `Replaces ${WEAPONS[l.weapon].name}`
+      : o.kind === 'module' && o.replaces ? `Replaces ${MODULES[o.replaces].name}`
+        : o.kind === 'cog' ? 'Cog' : o.kind === 'module' ? 'Ability' : 'Weapon';
     const effect = o.kind === 'weapon' && upgrade
-      ? `+22% damage${o.level === MAX_LEVEL ? ', plus a bonus: extra shots, jumps or bounces' : ''}`
+      ? `+22% damage${o.level === MAX_LEVEL ? ', plus a weapon bonus' : ''}`
       : o.kind === 'module' && upgrade ? 'Stronger and recharges faster' : text.blurb;
     return h('button', { class: `card ${o.kind}`, onclick: () => this.s.send({ t: 'pick', index }) },
       h('small', {}, tag, h('b', {}, `Lv ${o.level}`)), h('strong', {}, text.name), h('span', {}, effect));
@@ -205,28 +227,38 @@ export class Screens {
   private workshop(): void {
     const { s } = this;
     const m = s.match!;
-    const you = s.you;
-    const me = m.players.find((p) => p.slot === s.slot);
-    if (!me || me.out || !you) {
-      fill(this.panel, h('h2', {}, 'You are out'), h('p', {}, 'Stick around: you can still watch every fight.'));
-      return;
-    }
-    const picking = you.picksLeft > 0;
-    const fighting = m.duel && (m.duel.a === s.slot || m.duel.b === s.slot);
+    const you = s.you!;
+    const me = m.players.find((p) => p.slot === s.slot)!;
     fill(this.panel,
-      h('div', { class: 'pair head' }, h('h2', {}, picking ? 'Pick a part' : 'Fitted'), h('p', { class: 'scrap' }, `${me.scrap} scrap`)),
-      picking
-        ? h('div', { class: 'cards' }, ...you.offers.map((o, i) => this.offerCard(o, i, me)))
-        : h('p', {}, fighting ? 'You duel next. Good luck.' : m.duel ? 'Back someone in the duel, or save up.' : 'Waiting for the others.'),
+      h('div', { class: 'pair head' }, h('h2', {}, you.picksLeft > 1 ? `Pick ${you.picksLeft} parts` : 'Pick a part'), h('p', { class: 'scrap' }, `${me.scrap} scrap`)),
+      h('div', { class: 'cards' }, ...you.offers.map((o, i) => this.offerCard(o, i, me))),
       this.build(me),
-      h('div', { class: 'shop' },
-        picking
-          ? h('button', { disabled: me.scrap < you.rerollCost, onclick: () => s.send({ t: 'reroll' }) }, `Reroll (${you.rerollCost})`)
-          : h('button', { disabled: me.scrap < PRICES.extraPart, onclick: () => s.send({ t: 'buyPart' }) }, `Extra part (${PRICES.extraPart})`),
-        m.mode !== 'ffa' && !you.boughtLife && h('button', {
-          disabled: me.scrap < PRICES.extraLife, onclick: () => s.send({ t: 'buyLife' }),
-        }, `Extra life (${PRICES.extraLife})`)),
+      h('div', { class: 'shop' }, h('button', { disabled: me.scrap < you.rerollCost, onclick: () => s.send({ t: 'reroll' }) }, `Reroll (${you.rerollCost})`)),
     );
+  }
+
+  /** What the stall offers. Rebuilt only when something on it changed. */
+  private drawCounter(): void {
+    const { s, station } = this;
+    const m = s.match;
+    const you = s.you;
+    const me = m?.players.find((p) => p.slot === s.slot);
+    const open = m && you && me?.inHub && you.picksLeft === 0 && station
+      && !(station.kind === 'life' && m.mode === 'ffa');
+    const key = open ? JSON.stringify([station.kind, me.scrap, you, m.duel, me.ready, m.phase]) : '';
+    if (key === this.counterKey) return;
+    this.counterKey = key;
+    this.counter.hidden = !open;
+    if (!open) return;
+    const buy = (title: string, text: string, price: number, t: 'buyPart' | 'buyLife', sold = false) => fill(this.counter,
+      h('div', { class: 'pair head' }, h('h2', {}, title), h('p', { class: 'scrap' }, `${me.scrap} scrap`)),
+      h('p', {}, text),
+      !sold && h('button', { class: 'go', disabled: me.scrap < price, onclick: () => s.send({ t }) }, `Buy for ${price}`));
+    if (station.kind === 'parts') buy('Extra part', 'Choose one more part, right now.', PRICES.extraPart, 'buyPart');
+    else if (station.kind === 'life') buy('Extra life', you.boughtLife ? 'Sold out. One each.' : 'One per match, so time it well.', PRICES.extraLife, 'buyLife', you.boughtLife);
+    else if (station.kind === 'gate') fill(this.counter, h('p', { class: 'wait' }, m.phase === 'wave' ? 'Ready. Others are still fighting.' : 'Ready. Waiting for the others.'));
+    else if (m.duel) this.duel();
+    else fill(this.counter, h('p', { class: 'wait' }, m.mode === 'lives' ? 'Bets open when everyone is back.' : 'No duels with this few players.'));
   }
 
   private build(p: PublicPlayer): HTMLElement {
@@ -258,7 +290,7 @@ export class Screens {
             onclick: () => s.send({ t: 'bet', on: slot, amount: n }),
           }, `Bet ${n}`))));
     };
-    fill(this.duelBox,
+    fill(this.counter,
       h('h2', {}, 'Next duel'),
       h('div', { class: 'versus' }, side(d.a, d.oddsA), side(d.b, d.oddsB)),
       h('p', {}, you?.bet
@@ -279,11 +311,15 @@ export class Screens {
       }, h('span', {}, p.slot === this.s.slot ? 'You' : p.name), h('b', {}, p.connected ? pips : 'offline'), wave && !p.out && h('em', {}, ''));
     }));
     const names = (slot: number) => m.players.find((p) => p.slot === slot)?.name ?? '';
-    const title = m.phase === 'wave' ? `Wave ${m.wave}`
-      : m.phase === 'workshop' ? 'Workshop'
+    const title = m.phase === 'wave' ? (isBossWave(m.wave) ? `Boss wave ${m.wave}` : `Wave ${m.wave}`)
+      : m.phase === 'workshop' ? (m.duel ? `Next: ${names(m.duel.a)} vs ${names(m.duel.b)}` : m.mode === 'ffa' && m.ffaNext ? 'Next: free-for-all' : `Next: ${isBossWave(m.wave + 1) ? 'BOSS wave' : 'wave'} ${m.wave + 1}`)
         : m.phase === 'ffa' ? `Free-for-all ${m.round}`
           : m.duel ? `${names(m.duel.a)} vs ${names(m.duel.b)}` : `Round ${m.round}`;
-    fill(this.hud, h('b', {}, title), this.timer);
+    const me = m.players.find((p) => p.slot === this.s.slot);
+    const early = me?.inHub && m.phase === 'wave';
+    fill(this.hud, h('b', {}, early ? 'The hub' : title), this.timer,
+      m.phase === 'workshop' && isBossWave(m.wave + 1) && h('small', {}, `Boss next! Kill it in time${m.mode === 'ffa' ? ' for a bounty' : ' or lose a life'}`),
+      early && h('small', {}, 'Others are still fighting'));
   }
 
   private fightText(): void {

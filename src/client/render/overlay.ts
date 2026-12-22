@@ -110,6 +110,14 @@ export class Overlay {
     }
   }
 
+  /** Wide bar across the top while the boss lives. */
+  bossBar(frac: number, angry: boolean): void {
+    const w = Math.min(420, window.innerWidth * 0.4);
+    const x = window.innerWidth / 2 - w / 2;
+    this.bar(x, 84, w, 12, frac, angry ? '#ff3b1f' : '#ff8a2b');
+    this.text(angry ? 'FURNACE GOLEM  furious' : 'FURNACE GOLEM', window.innerWidth / 2, 80, 20, '#ffd9b0');
+  }
+
   botBar(x: number, z: number, frac: number, height: number): void {
     const p = this.pipe.project(x, height, z);
     this.bar(p.x - 17, p.y, 34, 4, frac, '#ff5a48');
@@ -185,17 +193,16 @@ export class Overlay {
   touchControls(input: Input, stats: Stats, p: PilotState): void {
     this.stick(input.moveStick(), '#cbb9a4');
     this.stick(input.attackStick(), p.charges > 0 ? '#ffb03a' : '#8a5a50');
-    this.button(input.dashButton(), 'DASH', p.dashCooldown / stats.dashCooldown, '#4ff2ff');
     stats.modules.forEach((m, i) => {
-      if (m) this.button(input.moduleButton(i), MODULES[m.id].name.toUpperCase(), (i ? p.cdB : p.cdA) / m.cooldown, '#b98cff');
+      if (m) this.button(input.moduleButton(i), MODULES[m.id].name.toUpperCase(), (i ? p.cdB : p.cdA) / m.cooldown, '#4ff2ff');
     });
   }
 
-  /** Dash and module meters along the bottom for mouse players. */
+  /** Ability meters along the bottom for mouse players. */
   meters(stats: Stats, p: PilotState): void {
-    const items = [{ label: 'SPACE  dash', wait: p.dashCooldown / stats.dashCooldown, on: '#4ff2ff', off: '#2d7f8c' }];
+    const items: { label: string; wait: number; on: string; off: string }[] = [];
     stats.modules.forEach((m, i) => {
-      if (m) items.push({ label: `${i ? 'E' : 'Q'}  ${MODULES[m.id].name.toLowerCase()}`, wait: (i ? p.cdB : p.cdA) / m.cooldown, on: '#b98cff', off: '#5f4a80' });
+      if (m) items.push({ label: `${i ? 'E' : 'SPACE'}  ${MODULES[m.id].name.toLowerCase()}`, wait: (i ? p.cdB : p.cdA) / m.cooldown, on: '#4ff2ff', off: '#2d7f8c' });
     });
     const y = window.innerHeight - 34;
     const step = 144;

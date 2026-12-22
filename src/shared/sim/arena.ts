@@ -1,14 +1,14 @@
-import { BOTS, SPAWN_TIME, type BotKind } from '../data/bots';
+import { BOMB_RADIUS, BOTS, SPAWN_TIME, type BotKind } from '../data/bots';
 import type { ArenaMap } from '../data/maps';
 import type { ModuleStats, Stats } from '../data/parts';
 import { separateBots, stepBot } from './botAI';
 import { FlowField } from './flowField';
-import { hasLineOfSight, insideBlock, segmentDistSq } from './geometry';
+import { angleDelta, hasLineOfSight, insideBlock, segmentDistSq } from './geometry';
 import { frozenInput, newPilot, SHOVE_FADE, stepPilot, weaponShots } from './pilot';
 import { Rng } from './rng';
 import {
   BOT_TEAM, DT, IDLE_INPUT,
-  type Bot, type InputCmd, type Projectile, type ProjectileKind, type Robot, type SimEvent, type Turret,
+  type Bot, type InputCmd, type Mine, type Projectile, type ProjectileKind, type Robot, type SimEvent, type Turret,
 } from './types';
 
 const FLOW_REBUILD_TICKS = 6;
@@ -21,6 +21,11 @@ const TURRET_RANGE = 7.5;
 const TURRET_RADIUS = 0.45;
 const SHOCK_RADIUS = 3.4;
 const CHAIN_RANGE = 4;
+const MINE_TRIGGER = 1.5;
+const MINE_BLAST = 2.4;
+const MAX_MINES = 3;
+const ROCKET_SIGHT = 9;
+const ROCKET_TURN = 5.5;
 
 /** Friendly fire is off within a team. */
 export function canDamage(sourceTeam: number, targetTeam: number): boolean {
@@ -38,11 +43,14 @@ export class Arena {
   tick = 0;
   /** Countdown: robots can look around, nothing else happens. */
   frozen = false;
+  /** The hub: weapons work but nobody gets hurt. */
+  peaceful = false;
   /** Safe radius around the map centre. Outside it, steam burns. */
   steam = Infinity;
   readonly robots: Robot[] = [];
   bots: Bot[] = [];
   turrets: Turret[] = [];
+  mines: Mine[] = [];
   projectiles: Projectile[] = [];
   /** Things that happened since the caller last cleared it. */
   events: SimEvent[] = [];
@@ -65,6 +73,19 @@ export class Arena {
     };
     this.robots.push(robot);
     return robot;
+  }
+
+  removeRobot(robot: Robot): void {
+    this.robots.splice(this.robots.indexOf(robot), 1);
+    this.turrets = this.turrets.filter((t) => t.slot !== robot.slot);
+    this.mines = this.mines.filter((m) => m.slot !== robot.slot);
+  }
+
+  /** Fits new stats to a robot that is already standing here. */
+  refit(r: Robot, stats: Stats): void {
+    r.stats = stats;
+    r.hp = r.maxHp = stats.maxHp;
+    r.charges = Math.min(r.charges, stats.charges);
   }
 
   spawnBot(kind: BotKind, x: number, y: number, hpScale = 1, damageScale = 1): Bot {
@@ -102,6 +123,7 @@ export class Arena {
     for (const b of this.bots) stepBot(this, b, DT);
     separateBots(this);
     for (const t of this.turrets) this.stepTurret(t);
+    this.mines = this.mines.filter((m) => this.stepMine(m));
     this.projectiles = this.projectiles.filter((p) => this.stepProjectile(p));
     this.stepSteam();
     this.bots = this.bots.filter((b) => b.hp > 0);
@@ -113,6 +135,7 @@ export class Arena {
     r.shieldTimer = Math.max(0, r.shieldTimer - DT);
     if (r.shieldTimer <= 0) r.shield = 0;
     const act = stepPilot(r, r.stats, input, this.map, DT);
+    if (r.stats.regen > 0 && !this.frozen) r.hp = Math.min(r.maxHp, r.hp + r.stats.regen * DT);
     if (act.dashed) this.events.push({ type: 'dash', ownerId: r.id, x: r.x, y: r.y });
     if (act.fired) this.fireWeapon(r, input.seq);
     if (act.modA) this.useModule(r, r.stats.modules[0]!, input.seq);
@@ -125,22 +148,47 @@ export class Arena {
   ): void {
     this.projectiles.push({
       id: this.nextId++, kind, ownerId, team, x, y, vx, vy, ox: x, oy: y, born: this.tick,
-      radius, damage, range, chains: 0, bounces: 0, shot: 0, pellet: 0, cut: [], ...extra,
+      radius, damage, range, chains: 0, bounces: 0, pierce: false, blast: 0, knock: 0, pvp: 1, shot: 0, pellet: 0, cut: [], ...extra,
     });
   }
 
   private fireWeapon(r: Robot, seq: number): void {
     const s = r.stats;
+    const damage = s.damage * (r.hp < r.maxHp * 0.4 ? 1 + s.rage : 1);
     weaponShots(s, r.x, r.y, r.aim).forEach((p, pellet) => {
       if (pellet === 0) this.events.push({ type: 'shot', ownerId: r.id, x: p.x, y: p.y, angle: r.aim, kind: p.kind });
-      this.launch(p.kind, r.id, r.team, p.x, p.y, p.vx, p.vy, s.shotRadius, s.damage, s.range, {
-        chains: s.chains, bounces: s.bounces, shot: seq & 0xffff, pellet,
+      this.launch(p.kind, r.id, r.team, p.x, p.y, p.vx, p.vy, s.shotRadius, damage, s.range, {
+        chains: s.chains, bounces: s.bounces, pierce: s.pierce, blast: s.blast, knock: s.knock, pvp: s.pvp, shot: seq & 0xffff, pellet,
       });
     });
   }
 
   private useModule(r: Robot, m: ModuleStats, seq: number): void {
     switch (m.id) {
+      case 'dash':
+        break;
+      case 'overclock':
+        this.events.push({ type: 'boost', ownerId: r.id, x: r.x, y: r.y });
+        break;
+      case 'repair':
+        r.hp = Math.min(r.maxHp, r.hp + m.power);
+        this.events.push({ type: 'heal', ownerId: r.id, x: r.x, y: r.y });
+        break;
+      case 'mine': {
+        const own = this.mines.filter((o) => o.slot === r.slot);
+        if (own.length >= MAX_MINES) this.mines.splice(this.mines.indexOf(own[0]), 1);
+        this.mines.push({ id: this.nextId++, slot: r.slot, team: r.team, x: r.x, y: r.y, arming: 0.6, life: 30, damage: m.power });
+        break;
+      }
+      case 'rockets':
+        for (let i = 0; i < 5; i++) {
+          const a = r.aim + (i - 2) * 0.42;
+          const x = r.x + Math.cos(a) * 0.8;
+          const y = r.y + Math.sin(a) * 0.8;
+          this.events.push({ type: 'shot', ownerId: r.id, x, y, angle: a, kind: 'rocket' });
+          this.launch('rocket', r.id, r.team, x, y, Math.cos(a) * 10, Math.sin(a) * 10, 0.2, m.power, 15, { blast: 1, shot: seq & 0xffff, pellet: 200 + i });
+        }
+        break;
       case 'shield':
         r.shield = m.power;
         r.shieldTimer = SHIELD_TIME;
@@ -168,10 +216,7 @@ export class Arena {
           if (b.state === 'spawn' || Math.hypot(b.x - r.x, b.y - r.y) > SHOCK_RADIUS) continue;
           const a = Math.atan2(b.y - r.y, b.x - r.x);
           this.damageBot(b, m.power, a, r);
-          b.vx = Math.cos(a) * 13;
-          b.vy = Math.sin(a) * 13;
-          b.state = 'recover';
-          b.timer = 0.6;
+          this.shoveBot(b, a, 13, 0.6);
         }
         for (const o of this.robots) {
           if (!o.alive || !canDamage(r.team, o.team) || Math.hypot(o.x - r.x, o.y - r.y) > SHOCK_RADIUS) continue;
@@ -187,11 +232,79 @@ export class Arena {
     }
   }
 
-  fireBolt(bot: Bot, speed: number, range: number): void {
-    const x = bot.x + Math.cos(bot.aim) * 0.6;
-    const y = bot.y + Math.sin(bot.aim) * 0.6;
-    this.events.push({ type: 'shot', ownerId: bot.id, x, y, angle: bot.aim, kind: 'bolt' });
-    this.launch('bolt', bot.id, BOT_TEAM, x, y, Math.cos(bot.aim) * speed, Math.sin(bot.aim) * speed, 0.2, bot.damage, range);
+  private shoveBot(b: Bot, angle: number, speed: number, daze: number): void {
+    if (BOTS[b.kind].heavy) return;
+    b.vx = Math.cos(angle) * speed;
+    b.vy = Math.sin(angle) * speed;
+    b.state = 'recover';
+    b.timer = daze;
+  }
+
+  /** Everything hostile in reach is hurt, less so at the edge. `wild` blasts hurt bots as well. */
+  explode(x: number, y: number, radius: number, damage: number, team: number, source: Robot | null, wild = false, pvp = 1): void {
+    this.events.push({ type: 'blast', x, y, radius });
+    const reach = (e: Hittable, size: number) => {
+      const d = Math.max(0, Math.hypot(e.x - x, e.y - y) - size);
+      return d < radius ? damage * (1 - 0.5 * (d / radius)) : 0;
+    };
+    const angle = (e: Hittable) => Math.atan2(e.y - y, e.x - x);
+    for (const r of this.robots) {
+      const hurt = r.alive && canDamage(team, r.team) ? reach(r, r.stats.radius) : 0;
+      if (hurt) this.damageRobot(r, hurt * pvp, angle(r), source);
+    }
+    for (const t of this.turrets) {
+      const hurt = canDamage(team, t.team) ? reach(t, TURRET_RADIUS) : 0;
+      if (hurt) this.damageTurret(t, hurt, angle(t), source);
+    }
+    if (!wild && !canDamage(team, BOT_TEAM)) return;
+    for (const b of this.bots) {
+      const hurt = b.hp > 0 && b.state !== 'spawn' ? reach(b, BOTS[b.kind].radius) : 0;
+      if (hurt) this.damageBot(b, hurt, angle(b), source);
+    }
+  }
+
+  private stepMine(m: Mine): boolean {
+    m.arming = Math.max(0, m.arming - DT);
+    m.life -= DT;
+    if (m.arming > 0) return true;
+    const near = (e: Hittable) => Math.hypot(e.x - m.x, e.y - m.y) < MINE_TRIGGER;
+    const tripped = this.bots.some((b) => b.hp > 0 && b.state !== 'spawn' && near(b))
+      || this.robots.some((r) => r.alive && canDamage(m.team, r.team) && near(r));
+    if (!tripped) return m.life > 0;
+    this.explode(m.x, m.y, MINE_BLAST, m.damage, m.team, this.robots.find((r) => r.slot === m.slot) ?? null);
+    return false;
+  }
+
+  /** Turns a rocket toward the closest enemy. Its path restarts each tick, since clients assume straight lines. */
+  private steerRocket(p: Projectile): void {
+    let want: number | null = null;
+    let bestD = ROCKET_SIGHT;
+    const consider = (e: Hittable) => {
+      const d = Math.hypot(e.x - p.x, e.y - p.y);
+      if (d >= bestD) return;
+      bestD = d;
+      want = Math.atan2(e.y - p.y, e.x - p.x);
+    };
+    for (const b of this.bots) if (b.hp > 0 && b.state !== 'spawn') consider(b);
+    for (const r of this.robots) if (r.alive && canDamage(p.team, r.team)) consider(r);
+    if (want === null) return;
+    const speed = Math.hypot(p.vx, p.vy);
+    const at = Math.atan2(p.vy, p.vx);
+    const turn = Math.max(-ROCKET_TURN * DT, Math.min(ROCKET_TURN * DT, angleDelta(at, want)));
+    p.vx = Math.cos(at + turn) * speed;
+    p.vy = Math.sin(at + turn) * speed;
+    p.ox = p.x;
+    p.oy = p.y;
+    p.born = this.tick - 1;
+  }
+
+  fireBolt(bot: Bot, speed: number, range: number, turn = 0): void {
+    const aim = bot.aim + turn;
+    const muzzle = BOTS[bot.kind].radius + 0.1;
+    const x = bot.x + Math.cos(aim) * muzzle;
+    const y = bot.y + Math.sin(aim) * muzzle;
+    this.events.push({ type: 'shot', ownerId: bot.id, x, y, angle: aim, kind: 'bolt' });
+    this.launch('bolt', bot.id, BOT_TEAM, x, y, Math.cos(aim) * speed, Math.sin(aim) * speed, 0.24, bot.damage, range);
   }
 
   private stepTurret(t: Turret): void {
@@ -207,7 +320,7 @@ export class Arena {
       }
     };
     for (const b of this.bots) if (b.hp > 0 && b.state !== 'spawn') consider(b);
-    for (const r of this.robots) if (r.alive && canDamage(t.team, r.team)) consider(r);
+    if (!this.peaceful) for (const r of this.robots) if (r.alive && canDamage(t.team, r.team)) consider(r);
     if (!best) return;
     const target = best as Hittable;
     t.aim = Math.atan2(target.y - t.y, target.x - t.x);
@@ -230,13 +343,14 @@ export class Arena {
 
   /** Returns false if the robot dodged it. `source` is null for bots and steam. */
   damageRobot(r: Robot, raw: number, angle: number, source: Robot | null, dodgeable = true): boolean {
-    if (!r.alive || (dodgeable && r.dashTimer > 0)) return false;
+    if (this.peaceful || !r.alive || (dodgeable && r.dashTimer > 0)) return false;
     let damage = source ? raw * PVP_DAMAGE : raw;
     const soaked = Math.min(r.shield, damage);
     r.shield -= soaked;
     damage = Math.min(damage - soaked, r.hp);
     r.hp -= damage;
     if (damage > 0) this.credit(source, damage, true);
+    if (damage > 0 && source && r.stats.barbs > 0) this.damageRobot(source, damage * r.stats.barbs, angle, null, false);
     if (dodgeable) {
       this.events.push({ type: 'hit', targetId: r.id, sourceId: source?.id ?? 0, x: r.x, y: r.y, damage, angle });
     }
@@ -252,6 +366,10 @@ export class Arena {
 
   damageBot(b: Bot, damage: number, angle: number, source: Robot | null): void {
     if (b.hp <= 0) return;
+    if (b.kind === 'dummy') {
+      this.events.push({ type: 'hit', targetId: b.id, sourceId: source?.id ?? 0, x: b.x, y: b.y, damage, angle });
+      return;
+    }
     this.credit(source, Math.min(b.hp, damage), false);
     b.hp -= damage;
     if (b.state !== 'lunge') {
@@ -261,7 +379,9 @@ export class Arena {
     this.events.push({ type: 'hit', targetId: b.id, sourceId: source?.id ?? 0, x: b.x, y: b.y, damage, angle });
     if (b.hp <= 0) {
       if (source) source.kills++;
-      this.events.push({ type: 'death', targetId: b.id, x: b.x, y: b.y, big: 0 });
+      this.events.push({ type: 'death', targetId: b.id, x: b.x, y: b.y, big: b.kind === 'golem' ? 1 : 0 });
+      // Pop one in a crowd and the crowd goes with it.
+      if (b.kind === 'bomber') this.explode(b.x, b.y, BOMB_RADIUS, b.damage, BOT_TEAM, source, true);
     }
   }
 
@@ -272,8 +392,17 @@ export class Arena {
     if (t.hp <= 0) this.events.push({ type: 'death', targetId: t.id, x: t.x, y: t.y, big: 0 });
   }
 
-  /** Returns false once the projectile is spent. */
   private stepProjectile(p: Projectile): boolean {
+    if (p.kind === 'rocket') this.steerRocket(p);
+    const flying = this.fly(p);
+    if (!flying && p.blast > 0) {
+      this.explode(p.x, p.y, p.blast, p.damage, p.team, this.robots.find((r) => r.id === p.ownerId) ?? null, false, p.pvp);
+    }
+    return flying;
+  }
+
+  /** Returns false once the projectile is spent. */
+  private fly(p: Projectile): boolean {
     const ax = p.x;
     const ay = p.y;
     p.x += p.vx * DT;
@@ -291,7 +420,12 @@ export class Arena {
       x < 0 || y < 0 || x > width || y > height || blocks.some((b) => insideBlock(b, x, y));
     if (solid(p.x, p.y) || solid(mx, my)) {
       this.events.push({ type: 'impact', x: mx, y: my, angle, kind: p.kind });
-      if (p.bounces <= 0) return false;
+      if (p.bounces <= 0) {
+        // Explode on the near side of the wall.
+        p.x = ax;
+        p.y = ay;
+        return false;
+      }
       p.bounces--;
       p.cut = [];
       const flipX = solid(p.x, ay);
@@ -316,8 +450,12 @@ export class Arena {
     for (const r of this.robots) {
       if (!r.alive || r.dashTimer > 0 || !canDamage(p.team, r.team)) continue;
       test(r, r.stats.radius, () => {
-        this.damageRobot(r, p.damage, angle, source);
-        if (p.kind === 'hook' && source) this.reel(r, source);
+        const landed = this.damageRobot(r, p.damage * p.pvp, angle, source);
+        if (landed && p.knock) {
+          r.kx = Math.cos(angle) * p.knock;
+          r.ky = Math.sin(angle) * p.knock;
+        }
+        if (landed && p.kind === 'hook' && source) this.reel(r, source);
         if (p.chains) this.chain(p, r, source);
       });
     }
@@ -329,7 +467,8 @@ export class Arena {
         if (b.hp <= 0 || b.state === 'spawn') continue;
         test(b, BOTS[b.kind].radius, () => {
           this.damageBot(b, p.damage, angle, source);
-          if (p.kind === 'hook' && source) {
+          if (p.knock) this.shoveBot(b, angle, p.knock, 0.45);
+          if (p.kind === 'hook' && source && !BOTS[b.kind].heavy) {
             const d = Math.max(0, Math.hypot(source.x - b.x, source.y - b.y) - 1.4);
             b.x -= Math.cos(angle) * d;
             b.y -= Math.sin(angle) * d;
@@ -341,13 +480,13 @@ export class Arena {
       }
     }
     if (!crossed.length) return true;
+    if (p.blast > 0) return false;
     crossed.sort((a, b) => a.d - b.d);
-    const cuts = p.kind === 'saw';
-    for (const c of cuts ? crossed : crossed.slice(0, 1)) {
+    for (const c of p.pierce ? crossed : crossed.slice(0, 1)) {
       p.cut.push(c.id);
       c.hit();
     }
-    return cuts;
+    return p.pierce;
   }
 
   /** Yanks a hooked robot toward the one who caught it. */
@@ -375,7 +514,7 @@ export class Arena {
         next = { e, hit };
       };
       for (const b of this.bots) if (b.hp > 0 && b.state !== 'spawn') consider(b, (a) => this.damageBot(b, damage, a, source));
-      for (const r of this.robots) if (r.alive && canDamage(p.team, r.team)) consider(r, (a) => this.damageRobot(r, damage, a, source));
+      for (const r of this.robots) if (r.alive && canDamage(p.team, r.team)) consider(r, (a) => this.damageRobot(r, damage * p.pvp, a, source));
       if (!next) return;
       const { e, hit } = next as { e: Hittable; hit: (a: number) => void };
       this.events.push({ type: 'arc', x: at.x, y: at.y, x2: e.x, y2: e.y });

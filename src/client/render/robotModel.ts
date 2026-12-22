@@ -168,9 +168,73 @@ const WEAPON_MODELS: Record<WeaponId, () => THREE.BufferGeometry> = {
     .gear(0.4, 12, 0.07, 0, -0.08, 0.7, M.steel, { rx: Math.PI / 2 })
     .cyl(0.13, 0.13, 0.14, 0, -0.06, 0.7, M.violet, { glow: 0.9 })
     .build(),
+  // Stubby mortar with a flared mouth and a lit fuse
+  shell: () => new PartBuilder()
+    .cyl(0.24, 0.2, 0.3, 0, -0.14, 0.08, M.dark, { rx: Math.PI / 2 }, 12)
+    .cyl(0.28, 0.2, 0.5, 0, -0.14, 0.46, M.iron, { rx: Math.PI / 2 }, 12)
+    .ring(0.28, 0.05, 0, -0.14, 0.7, M.gold)
+    .cyl(0.2, 0.2, 0.05, 0, -0.14, 0.7, M.ember, { rx: Math.PI / 2, glow: 0.9 }, 12)
+    .ring(0.22, 0.035, 0, -0.14, 0.28, M.brass)
+    .cyl(0.03, 0.03, 0.16, 0, 0.12, 0.02, M.leather, {}, 5)
+    .ball(0.05, 0, 0.22, 0.02, M.ember, { glow: 1 })
+    .build(),
+  // Two long rails with a charge running between them
+  lance: () => new PartBuilder()
+    .box(0.2, 0.24, 0.34, 0, -0.14, 0.08, M.dark)
+    .box(0.05, 0.1, 1.0, 0.09, -0.14, 0.68, M.gold)
+    .box(0.05, 0.1, 1.0, -0.09, -0.14, 0.68, M.gold)
+    .box(0.07, 0.05, 0.94, 0, -0.14, 0.64, M.violet, { glow: 1 })
+    .ring(0.14, 0.035, 0, -0.14, 0.42, M.copper)
+    .ring(0.14, 0.035, 0, -0.14, 0.78, M.copper)
+    .ball(0.09, 0, 0.04, 0.04, M.cyan, { glow: 1 })
+    .build(),
+  // One huge boxing-glove piston
+  fist: () => new PartBuilder()
+    .cyl(0.13, 0.13, 0.3, 0, -0.14, 0.08, M.iron, { rx: Math.PI / 2 })
+    .cyl(0.06, 0.06, 0.3, 0, -0.14, 0.34, M.steel, { rx: Math.PI / 2 })
+    .box(0.44, 0.4, 0.36, 0, -0.14, 0.62, M.brass)
+    .box(0.48, 0.1, 0.1, 0, -0.14, 0.8, M.copper)
+    .box(0.09, 0.32, 0.1, 0.14, -0.14, 0.82, M.gold)
+    .box(0.09, 0.32, 0.1, -0.14, -0.14, 0.82, M.gold)
+    .box(0.3, 0.05, 0.2, 0, 0.08, 0.6, M.ember, { glow: 0.8 })
+    .build(),
 };
 
 const MODULE_MODELS: Record<ModuleId, () => THREE.BufferGeometry> = {
+  dash: () => new PartBuilder()
+    .cyl(0.11, 0.08, 0.34, 0.11, 0.06, -0.04, M.copper, { rx: 0.5 })
+    .cyl(0.11, 0.08, 0.34, -0.11, 0.06, -0.04, M.copper, { rx: 0.5 })
+    .cyl(0.09, 0.13, 0.1, 0.11, -0.12, -0.14, M.dark, { rx: 0.5 })
+    .cyl(0.09, 0.13, 0.1, -0.11, -0.12, -0.14, M.dark, { rx: 0.5 })
+    .ball(0.085, 0.11, -0.17, -0.17, M.cyan, { glow: 1 })
+    .ball(0.085, -0.11, -0.17, -0.17, M.cyan, { glow: 1 })
+    .box(0.34, 0.08, 0.1, 0, 0.12, 0, M.gold)
+    .build(),
+  mine: () => new PartBuilder()
+    .cyl(0.2, 0.24, 0.1, 0, 0.04, 0, M.dark, {}, 10)
+    .cyl(0.16, 0.2, 0.08, 0, 0.13, 0, M.brass, {}, 10)
+    .ball(0.08, 0, 0.2, 0, M.red, { glow: 1 })
+    .build(),
+  rockets: () => new PartBuilder()
+    .box(0.36, 0.28, 0.32, 0, 0.12, 0, M.iron)
+    .box(0.4, 0.05, 0.36, 0, 0.27, 0, M.brass)
+    .cyl(0, 0.06, 0.16, 0.1, 0.18, 0.2, M.ember, { rx: Math.PI / 2, glow: 0.8 }, 6)
+    .cyl(0, 0.06, 0.16, -0.1, 0.18, 0.2, M.ember, { rx: Math.PI / 2, glow: 0.8 }, 6)
+    .cyl(0, 0.06, 0.16, 0.1, 0.05, 0.2, M.ember, { rx: Math.PI / 2, glow: 0.8 }, 6)
+    .cyl(0, 0.06, 0.16, -0.1, 0.05, 0.2, M.ember, { rx: Math.PI / 2, glow: 0.8 }, 6)
+    .build(),
+  overclock: () => new PartBuilder()
+    .cyl(0.2, 0.2, 0.1, 0, 0.12, 0, M.gold, { rx: Math.PI / 2 }, 14)
+    .cyl(0.16, 0.16, 0.12, 0, 0.12, 0, M.ember, { rx: Math.PI / 2, glow: 0.7 }, 14)
+    .box(0.03, 0.15, 0.15, 0.03, 0.17, 0, M.dark, { rz: -0.6 })
+    .cyl(0.05, 0.07, 0.18, 0, -0.04, 0, M.copper)
+    .build(),
+  repair: () => new PartBuilder()
+    .cyl(0.13, 0.13, 0.3, 0, 0.1, 0, M.steel)
+    .cyl(0.135, 0.135, 0.12, 0, 0.1, 0, 0x5dff8a, { glow: 0.9 })
+    .cyl(0.16, 0.16, 0.05, 0, 0.26, 0, M.brass)
+    .cyl(0.16, 0.16, 0.05, 0, -0.06, 0, M.brass)
+    .build(),
   shield: () => new PartBuilder()
     .cyl(0.06, 0.06, 0.12, 0, 0, 0, M.iron)
     .cyl(0.24, 0.24, 0.06, 0.06, 0.1, 0.06, M.gold, { rz: Math.PI / 2 - 0.35 }, 8)
@@ -536,6 +600,27 @@ export class RobotModel {
     this.root.removeFromParent();
     this.look.material.dispose();
     this.ringMaterial.dispose();
+  }
+}
+
+/** A buried charge: small, with a light that blinks once it is live. */
+export class MineModel {
+  readonly root = new THREE.Group();
+  private readonly look: PartMaterial;
+
+  constructor(color: number, slot: number) {
+    this.look = makePartMaterial({ teamColor: color, slot });
+    this.root.add(new THREE.Mesh(geo('module:mine', MODULE_MODELS.mine), this.look.material));
+    this.root.scale.setScalar(1.3);
+  }
+
+  animate(time: number, armed: boolean): void {
+    this.look.flash.value = armed && time % 0.7 < 0.12 ? 0.6 : 0;
+  }
+
+  dispose(): void {
+    this.root.removeFromParent();
+    this.look.material.dispose();
   }
 }
 
