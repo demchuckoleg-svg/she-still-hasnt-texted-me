@@ -85,6 +85,20 @@ export class Overlay {
     this.text(name, p.x, p.y, size, color);
   }
 
+  /** A label on the floor that slides toward the middle when a corner box would cover it. */
+  sign(x: number, z: number, name: string, color: string, boxes: readonly DOMRect[]): void {
+    const p = this.pipe.project(x, 0, z);
+    const half = name.length * 6 + 6;
+    let { x: at } = p;
+    // Stalls that are off the screen stay off it.
+    const seen = p.x > 0 && p.x < window.innerWidth;
+    for (const b of boxes) {
+      if (!seen || at + half < b.left || at - half > b.right || p.y + 8 < b.top || p.y - 20 > b.bottom) continue;
+      at = b.left + b.right < window.innerWidth ? b.right + half : b.left - half;
+    }
+    this.text(name, at, p.y, 24, color);
+  }
+
   /** `own` adds your charge pips. */
   robotBars(
     r: { hp: number; maxHp: number; shield: number }, x: number, z: number, name: string, color: string,

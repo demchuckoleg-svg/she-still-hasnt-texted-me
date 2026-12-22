@@ -71,6 +71,8 @@ export class World {
   /** Stalls with nothing to sell right now, and how many stand on the gate. */
   closed: ReadonlySet<StationKind> = new Set();
   readyCount = 0;
+  /** Corner boxes that hub signs must stay clear of. */
+  boxes: readonly DOMRect[] = [];
   /** Latest drawn fight, for aiming. */
   private view: FightView | null = null;
 
@@ -359,7 +361,7 @@ export class World {
     for (const s of fight.map.stations ?? []) {
       if (this.closed.has(s.kind)) continue;
       const label = s.kind === 'gate' ? `${STATION_NAME.gate} ${this.readyCount}/${pilots.filter((p) => !p.out).length}` : STATION_NAME[s.kind];
-      this.overlay.name(s.x, s.y + (s.kind === 'gate' ? 1 : 0.3), 0, label, css(STATION_COLOR[s.kind]), 24);
+      this.overlay.sign(s.x, s.y + (s.kind === 'gate' ? 1 : 0.3), label, css(STATION_COLOR[s.kind]), this.boxes);
     }
   }
 

@@ -69,6 +69,7 @@ export class Game {
         ...(match.mode === 'ffa' || this.session.you?.boughtLife ? ['life' as const] : []),
         ...(match.duel ? [] : ['bookie' as const]),
       ]);
+      this.world.boxes = this.screens.cornerBoxes;
       this.world.readyCount = match.players.filter((p) => p.ready).length;
       this.world.drawFight(dt, performance.now(), this.accumulator / DT, fight, this.pilots(), this.input, this.screens.panelOpen);
     } else {

@@ -20,6 +20,7 @@ export class Screens {
   private code = '';
   private readonly panel = h('section', { class: 'panel side' });
   private readonly hud = h('div', { class: 'hud', role: 'status' });
+  private readonly mute: HTMLElement;
   private readonly strip = h('div', { class: 'strip' });
   private readonly banner = h('div', { class: 'banner', role: 'status' });
   private readonly notice = h('div', { class: 'panel notice', role: 'alert' });
@@ -38,7 +39,7 @@ export class Screens {
     this.code = (new URLSearchParams(location.search).get('room') ?? '').toUpperCase().slice(0, CODE_LENGTH);
     const rotate = h('div', { class: 'rotate' }, h('p', {}, 'Turn your phone sideways for the best view'),
       h('button', { onclick: () => rotate.remove() }, 'Play upright'));
-    const mute = h('button', { class: 'mute quiet', 'aria-pressed': sound.muted, onclick: () => {
+    const mute = this.mute = h('button', { class: 'mute quiet', 'aria-pressed': sound.muted, onclick: () => {
       sound.toggle();
       label();
     } });
@@ -84,6 +85,11 @@ export class Screens {
     this.hud.classList.toggle('beside', !this.panel.hidden);
     if (m) this.scoreboard();
     if (inFight) this.fightText();
+  }
+
+  /** Player list and sound button, on screen. */
+  get cornerBoxes(): DOMRect[] {
+    return [this.strip, this.mute].map((e) => e.getBoundingClientRect());
   }
 
   get panelOpen(): boolean {
