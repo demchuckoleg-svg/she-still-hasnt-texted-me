@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import type { ArenaMap, Block } from '../../shared/data/maps';
-import { insideBlock } from '../../shared/sim/geometry';
-import { makePartMaterial, METAL as M, PartBuilder } from './parts';
+import { makePartMaterial, METAL, PartBuilder } from './parts';
+
+/** Scenery wears duller metals than robots do, so bright brass always means a player. */
+const M = { ...METAL, brass: 0x7c6a4c, gold: 0x948158, copper: 0x74503f, leather: 0x46301f, rust: 0x54382c, steel: 0x747986 };
 
 const PX = 16;
 
@@ -137,7 +139,7 @@ function buildBlock(b: PartBuilder, blk: Block): void {
           b.box(0.94, h, 0.94, x, h / 2, z, M.leather);
           b.box(1, 0.1, 1, x, 0.08, z, M.brass);
           // Plank lid inside a metal rim, with a cross brace on the front.
-          for (const p of [-0.27, 0, 0.27]) b.box(0.25, 0.06, 0.78, x + p, h + 0.01, z, p ? 0x7d5236 : 0x6b442c);
+          for (const p of [-0.27, 0, 0.27]) b.box(0.25, 0.06, 0.78, x + p, h + 0.01, z, p ? 0x59412f : 0x4c3626);
           for (const s of [-0.45, 0.45]) {
             b.box(0.1, 0.12, 1, x + s, h, z, M.brass);
             b.box(1, 0.12, 0.1, x, h, z + s, M.brass);
@@ -239,7 +241,7 @@ export class ArenaScene {
 
     const tex = paintFloor(map);
     this.glowMaterial = new THREE.MeshPhongMaterial({
-      map: tex.color, emissiveMap: tex.glow, emissive: 0xffffff, specular: 0x2a2420, shininess: 18,
+      map: tex.color, emissiveMap: tex.glow, emissive: 0xffffff, color: 0xb9bbc4, specular: 0x1c1a1a, shininess: 18,
     });
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(map.width, map.height), this.glowMaterial);
     floor.rotation.x = -Math.PI / 2;
@@ -259,7 +261,9 @@ export class ArenaScene {
       }
     }
     buildWalls(builder, map);
-    const scenery = new THREE.Mesh(builder.build(), makePartMaterial().material);
+    const metal = makePartMaterial().material;
+    metal.color.set(0xc8c8d0);
+    const scenery = new THREE.Mesh(builder.build(), metal);
     scenery.castShadow = true;
     scenery.receiveShadow = true;
     this.scene.add(scenery);
@@ -271,11 +275,7 @@ export class ArenaScene {
     const z = Math.round(fz);
     this.sun.target.position.set(x, 0, z);
     this.sun.position.set(x - 9, 22, z - 5);
-    this.glowMaterial.emissiveIntensity = 1.5 + Math.sin(time * 1.7) * 0.35;
+    this.glowMaterial.emissiveIntensity = 0.95 + Math.sin(time * 1.7) * 0.2;
     this.flicker.forEach((l, i) => (l.intensity = 8 + Math.sin(time * 9 + i * 2) * 1.2 + Math.sin(time * 23 + i) * 0.8));
-  }
-
-  isOpen(x: number, z: number): boolean {
-    return !this.map.blocks.some((b) => insideBlock(b, x, z));
   }
 }

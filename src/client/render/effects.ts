@@ -1,9 +1,34 @@
 import * as THREE from 'three';
-import type { Projectile } from '../../shared/sim/types';
+import type { ProjectileKind } from '../../shared/sim/types';
+import { METAL, PartBuilder } from './parts';
+
+export interface ShotLook {
+  kind: ProjectileKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  color: number;
+}
+
+/** Length, height and width of each kind of shot. Saws have their own mesh. */
+const SHOT_SIZE: Record<Exclude<ProjectileKind, 'saw'>, [number, number, number]> = {
+  rivet: [0.55, 0.14, 0.14], bolt: [0.42, 0.3, 0.3], orb: [0.44, 0.44, 0.44], hook: [0.5, 0.22, 0.4], slug: [0.34, 0.12, 0.12],
+};
+
+interface Arc {
+  a: THREE.Vector3;
+  b: THREE.Vector3;
+  life: number;
+  color: THREE.Color;
+  forks: number;
+}
 
 const MAX_SPARKS = 500;
 const MAX_PUFFS = 160;
 const MAX_SHOTS = 260;
+const MAX_SAWS = 40;
+const MAX_ARC_POINTS = 2400;
 
 interface Particle {
   x: number; y: number; z: number;
@@ -18,6 +43,7 @@ interface Particle {
 
 const dummy = new THREE.Object3D();
 const tmp = new THREE.Color();
+const tmpPoint = new THREE.Vector3();
 const spread = (n: number) => (Math.random() - 0.5) * 2 * n;
 
 /** Sparks, scrap, steam, projectiles and short light bursts. Purely visual, so plain Math.random is fine. */
@@ -28,6 +54,12 @@ export class Effects {
   private readonly sparkMesh: THREE.InstancedMesh;
   private readonly puffMesh: THREE.InstancedMesh;
   private readonly shotMesh: THREE.InstancedMesh;
+  private readonly sawMesh: THREE.InstancedMesh;
+  private arcs: Arc[] = [];
+  private readonly arcLines: THREE.LineSegments;
+  private readonly arcPos = new THREE.BufferAttribute(new Float32Array(MAX_ARC_POINTS * 3), 3);
+  private readonly arcColor = new THREE.BufferAttribute(new Float32Array(MAX_ARC_POINTS * 3), 3);
+  private time = 0;
   private readonly lights: THREE.PointLight[] = [];
   private nextLight = 0;
 
@@ -38,7 +70,16 @@ export class Effects {
       new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial(), MAX_PUFFS,
     );
     this.shotMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), glow, MAX_SHOTS);
-    for (const m of [this.sparkMesh, this.puffMesh, this.shotMesh]) {
+    this.sawMesh = new THREE.InstancedMesh(
+      new PartBuilder().gear(0.42, 12, 0.08, 0, 0, 0, METAL.steel, { rx: Math.PI / 2 }).build(), new THREE.MeshLambertMaterial(), MAX_SAWS,
+    );
+    const arcGeo = new THREE.BufferGeometry();
+    arcGeo.setAttribute('position', this.arcPos);
+    arcGeo.setAttribute('color', this.arcColor);
+    this.arcLines = new THREE.LineSegments(arcGeo, new THREE.LineBasicMaterial({ vertexColors: true }));
+    this.arcLines.frustumCulled = false;
+    this.group.add(this.arcLines);
+    for (const m of [this.sparkMesh, this.puffMesh, this.shotMesh, this.sawMesh]) {
       m.frustumCulled = false;
       m.count = 0;
       m.setColorAt(0, tmp.set(0xffffff));
@@ -86,6 +127,55 @@ export class Effects {
     this.light(x, 1, z, hostile ? 0xff5a40 : 0xffb050, 16);
   }
 
+  /** A jagged, re-striking bolt of electricity. */
+  arc(a: THREE.Vector3, b: THREE.Vector3, power = 1, color = 0x6fdcff): void {
+    if (this.arcs.length > 90) return;
+    this.arcs.push({
+      a: a.clone(), b: b.clone(), life: 0.05 + 0.07 * power, forks: power > 0.6 ? 2 : 1,
+      color: new THREE.Color(color).multiplyScalar(1.4 + power * 2.2),
+    });
+  }
+
+  /** Lightning along the floor plane, between two sim points. */
+  bolt(x: number, y: number, x2: number, y2: number): void {
+    const a = new THREE.Vector3(x, 0.8, y);
+    const b = new THREE.Vector3(x2, 0.8, y2);
+    for (let i = 0; i < 3; i++) this.arc(a, b, 1.2);
+    this.light(x2, 1, y2, 0x66d8ff, 18);
+  }
+
+  /** A magnetised part slamming home. */
+  snap(at: THREE.Vector3): void {
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      this.spark(at.x, at.y, at.z, Math.cos(a) * 5, spread(3) + 1, Math.sin(a) * 5, i % 3 ? 0x7fe6ff : 0xffd27a, 3, 0.07, 0.3);
+    }
+    for (let i = 0; i < 3; i++) this.puff(at.x, at.y, at.z, 0.16, 0xe6e0da, 0.6, 1.2);
+    this.light(at.x, at.y + 0.3, at.z + 0.5, 0x8fe8ff, 34);
+  }
+
+  /** The replaced part tearing loose. */
+  eject(at: THREE.Vector3): void {
+    for (let i = 0; i < 12; i++) {
+      this.spark(at.x, at.y, at.z, spread(4), 2 + Math.random() * 4, spread(4), i % 2 ? 0xd19a3a : 0x9aa0ae, 0.9, 0.12, 0.6);
+    }
+  }
+
+  shockwave(x: number, z: number, radius: number): void {
+    const centre = new THREE.Vector3(x, 0.7, z);
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + Math.random() * 0.3;
+      const rim = new THREE.Vector3(x + Math.cos(a) * radius, 0.3, z + Math.sin(a) * radius);
+      this.arc(centre, rim, 1.3, 0xb98cff);
+      this.puff(rim.x, 0.2, rim.z, 0.34, 0xc9b8e0, 0.4, 0.8);
+    }
+    for (let i = 0; i < 34; i++) {
+      const a = (i / 34) * Math.PI * 2;
+      this.spark(x, 0.5, z, Math.cos(a) * radius * 4, 1, Math.sin(a) * radius * 4, 0xb06bff, 3, 0.12, 0.26);
+    }
+    this.light(x, 1.2, z, 0xb06bff, 50);
+  }
+
   impact(x: number, z: number, angle: number, color: number): void {
     for (let i = 0; i < 5; i++) {
       this.spark(x, 0.8, z, -Math.cos(angle) * 3 + spread(3), 1 + Math.random() * 3, -Math.sin(angle) * 3 + spread(3), color, 2.4, 0.07, 0.28);
@@ -111,6 +201,8 @@ export class Effects {
   }
 
   update(dt: number): void {
+    this.time += dt;
+    this.drawArcs(dt);
     const step = (p: Particle) => {
       p.life -= dt;
       p.vy -= p.gravity * dt;
@@ -152,20 +244,60 @@ export class Effects {
     for (const l of this.lights) l.intensity *= Math.exp(-14 * dt);
   }
 
-  drawShots(shots: readonly Projectile[], ahead: number): void {
-    const n = Math.min(shots.length, MAX_SHOTS);
-    for (let i = 0; i < n; i++) {
-      const p = shots[i];
-      const bolt = p.kind === 'bolt';
-      dummy.position.set(p.x + p.vx * ahead, 0.8, p.y + p.vy * ahead);
-      dummy.rotation.set(0, -Math.atan2(p.vy, p.vx), 0);
-      if (bolt) dummy.scale.set(0.42, 0.3, 0.3);
-      else dummy.scale.set(0.5, 0.12, 0.12);
+  private drawArcs(dt: number): void {
+    this.arcs = this.arcs.filter((a) => (a.life -= dt) > 0);
+    const from = new THREE.Vector3();
+    const to = new THREE.Vector3();
+    let n = 0;
+    for (const arc of this.arcs) {
+      const length = arc.a.distanceTo(arc.b);
+      const steps = Math.max(3, Math.min(10, Math.ceil(length * 4)));
+      const wild = Math.min(0.3, 0.06 + length * 0.09);
+      for (let f = 0; f < arc.forks; f++) {
+        from.copy(arc.a);
+        for (let i = 1; i <= steps && n + 2 <= MAX_ARC_POINTS; i++) {
+          to.lerpVectors(arc.a, arc.b, i / steps);
+          if (i < steps) to.set(to.x + spread(wild), to.y + spread(wild), to.z + spread(wild));
+          for (const p of [from, to]) {
+            this.arcPos.setXYZ(n, p.x, p.y, p.z);
+            this.arcColor.setXYZ(n++, arc.color.r, arc.color.g, arc.color.b);
+          }
+          from.copy(to);
+        }
+      }
+    }
+    this.arcLines.geometry.setDrawRange(0, n);
+    this.arcPos.needsUpdate = this.arcColor.needsUpdate = true;
+  }
+
+  drawShots(shots: readonly ShotLook[]): void {
+    let n = 0;
+    let saws = 0;
+    for (const p of shots) {
+      dummy.position.set(p.x, 0.85, p.y);
+      if (p.kind === 'saw') {
+        if (saws >= MAX_SAWS) continue;
+        dummy.rotation.set(0, this.time * 26, 0);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        this.sawMesh.setMatrixAt(saws, dummy.matrix);
+        this.sawMesh.setColorAt(saws++, tmp.set(p.color).multiplyScalar(1.6).addScalar(0.5));
+        if (Math.random() < 0.5) this.spark(p.x, 0.8, p.y, spread(2), 1.5, spread(2), p.color, 2.2, 0.07, 0.2);
+        continue;
+      }
+      if (n >= MAX_SHOTS) continue;
+      const spin = p.kind === 'orb' ? this.time * 14 : 0;
+      dummy.rotation.set(spin, -Math.atan2(p.vy, p.vx), spin);
+      dummy.scale.set(...SHOT_SIZE[p.kind]);
       dummy.updateMatrix();
-      this.shotMesh.setMatrixAt(i, dummy.matrix);
-      this.shotMesh.setColorAt(i, tmp.set(bolt ? 0xff3a2a : 0xffc04a).multiplyScalar(2.6));
+      this.shotMesh.setMatrixAt(n, dummy.matrix);
+      this.shotMesh.setColorAt(n++, tmp.set(p.color).multiplyScalar(2.6));
+      if (p.kind === 'orb' && Math.random() < 0.6) {
+        this.arc(dummy.position, tmpPoint.set(p.x + spread(0.7), 0.85 + spread(0.5), p.y + spread(0.7)), 0.4);
+      }
     }
     this.commit(this.shotMesh, n);
+    this.commit(this.sawMesh, saws);
   }
 
   private commit(mesh: THREE.InstancedMesh, count: number): void {

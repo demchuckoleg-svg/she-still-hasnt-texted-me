@@ -2,7 +2,12 @@ import * as THREE from 'three';
 import type { BotKind } from '../../shared/data/bots';
 import { SPAWN_TIME } from '../../shared/data/bots';
 import type { Bot } from '../../shared/sim/types';
-import { makePartMaterial, METAL as M, PartBuilder, type PartMaterial } from './parts';
+
+type BotPose = Pick<Bot, 'vx' | 'vy' | 'aim' | 'state' | 'timer'>;
+import { makePartMaterial, METAL, PartBuilder, type PartMaterial } from './parts';
+
+/** Bots are black iron with red eyes; bright metal is reserved for players. */
+const M = { ...METAL, rust: 0x35303a, copper: 0x403a46, iron: 0x2c2932, brass: 0x5a4a44, gold: 0x6d5a4c, steel: 0x6d707c };
 
 /** Clockwork beetle: low body, four scuttling legs and a bite. */
 const chaserBody = () => new PartBuilder()
@@ -89,10 +94,10 @@ export class BotModel {
   }
 
   flash(): void {
-    this.look.flash.value = 1;
+    this.look.flash.value = 0.7;
   }
 
-  animate(dt: number, bot: Bot): void {
+  animate(dt: number, bot: BotPose): void {
     const speed = Math.hypot(bot.vx, bot.vy);
     this.root.rotation.y = Math.PI / 2 - bot.aim;
     this.walk += dt * speed * 3.6;

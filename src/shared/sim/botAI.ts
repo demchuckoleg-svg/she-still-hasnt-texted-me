@@ -74,7 +74,7 @@ export function stepBot(arena: Arena, bot: Bot, dt: number): void {
           bot.vx = Math.cos(bot.aim) * LUNGE_SPEED;
           bot.vy = Math.sin(bot.aim) * LUNGE_SPEED;
         } else {
-          arena.fireBolt(bot, def.damage, BOLT_SPEED, BOLT_RANGE);
+          arena.fireBolt(bot, BOLT_SPEED, BOLT_RANGE);
           bot.state = 'recover';
           bot.timer = def.recover;
         }
@@ -82,8 +82,8 @@ export function stepBot(arena: Arena, bot: Bot, dt: number): void {
       case 'lunge':
         if (!bot.hasHit) {
           for (const r of arena.robots) {
-            if (!r.alive || Math.hypot(r.x - bot.x, r.y - bot.y) > def.radius + 0.65) continue;
-            arena.damageRobot(r, def.damage, bot.aim);
+            if (!r.alive || Math.hypot(r.x - bot.x, r.y - bot.y) > def.radius + r.stats.radius + 0.1) continue;
+            arena.damageRobot(r, bot.damage, bot.aim, null);
             bot.hasHit = true;
             break;
           }

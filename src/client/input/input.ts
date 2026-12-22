@@ -19,6 +19,9 @@ export interface AimAssist {
 const STICK_RADIUS = 58;
 const KNOB_DEADZONE = 0.22;
 const DASH_RADIUS = 38;
+const MODULE_RADIUS = 34;
+/** Ticks a released aim is held, so a buffered shot still goes where you pointed. */
+const AIM_HOLD = 7;
 
 interface TouchStick {
   pointer: number | null;
@@ -42,6 +45,12 @@ export class Input {
   private mouseDown = false;
   private readonly move = newStick();
   private readonly attack = newStick();
+  /** Module buttons: tap to use, or drag off them to aim. */
+  private readonly modules = [newStick(), newStick()] as const;
+  private readonly moduleQueued = [false, false];
+  /** Which module buttons exist for the current build. */
+  moduleCount = [false, false];
+  private aimHold = 0;
   private fireQueued = false;
   private dashQueued = false;
   private aim = 0;
@@ -54,6 +63,8 @@ export class Input {
         e.preventDefault();
         if (!e.repeat) this.dashQueued = true;
       }
+      if (e.code === 'KeyQ' && !e.repeat) this.moduleQueued[0] = true;
+      if (e.code === 'KeyE' && !e.repeat) this.moduleQueued[1] = true;
       this.keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -70,6 +81,9 @@ export class Input {
     this.mouseDown = this.fireQueued = this.dashQueued = false;
     Object.assign(this.move, newStick());
     Object.assign(this.attack, newStick());
+    this.modules.forEach((m) => Object.assign(m, newStick()));
+    this.moduleQueued.fill(false);
+    this.aimHold = 0;
   }
 
   private attackHome(): { x: number; y: number } {
@@ -81,6 +95,13 @@ export class Input {
     return upright
       ? { x: window.innerWidth - 70, y: window.innerHeight - 232, radius: DASH_RADIUS }
       : { x: window.innerWidth - 238, y: window.innerHeight - 70, radius: DASH_RADIUS };
+  }
+
+  moduleButton(i: number): { x: number; y: number; radius: number } {
+    const upright = window.innerWidth < window.innerHeight;
+    return upright
+      ? { x: window.innerWidth - 160 - i * 82, y: window.innerHeight - 232, radius: MODULE_RADIUS }
+      : { x: window.innerWidth - (i ? 118 : 206), y: window.innerHeight - (i ? 232 : 184), radius: MODULE_RADIUS };
   }
 
   moveStick(): StickView {
@@ -101,8 +122,8 @@ export class Input {
 
   /** Set while a touch player is holding an aim, so the shot's cone can be drawn. */
   aimingAngle(): number | null {
-    const s = this.attack;
-    if (s.pointer === null || Math.hypot(s.dx, s.dy) < KNOB_DEADZONE) return null;
+    const s = [this.attack, ...this.modules].find((t) => t.pointer !== null && Math.hypot(t.dx, t.dy) >= KNOB_DEADZONE);
+    if (!s) return null;
     return Math.atan2(s.dy, s.dx);
   }
 
@@ -121,6 +142,13 @@ export class Input {
       this.dashQueued = true;
       return;
     }
+    for (const i of [0, 1]) {
+      const b = this.moduleButton(i);
+      const s = this.modules[i];
+      if (!this.moduleCount[i] || s.pointer !== null || Math.hypot(e.clientX - b.x, e.clientY - b.y) > b.radius + 8) continue;
+      Object.assign(s, newStick(), { pointer: e.pointerId, baseX: e.clientX, baseY: e.clientY });
+      return;
+    }
     const stick = e.clientX < window.innerWidth / 2 ? this.move : this.attack;
     if (stick.pointer !== null) return;
     Object.assign(stick, newStick(), { pointer: e.pointerId, baseX: e.clientX, baseY: e.clientY });
@@ -132,7 +160,7 @@ export class Input {
       this.mouseY = e.clientY;
       return;
     }
-    for (const s of [this.move, this.attack]) {
+    for (const s of [this.move, this.attack, ...this.modules]) {
       if (s.pointer !== e.pointerId) continue;
       const dx = (e.clientX - s.baseX) / STICK_RADIUS;
       const dy = (e.clientY - s.baseY) / STICK_RADIUS;
@@ -148,15 +176,14 @@ export class Input {
       if (e.button === 0) this.mouseDown = false;
       return;
     }
-    if (this.attack.pointer === e.pointerId) {
-      const s = this.attack;
+    for (const s of [this.attack, ...this.modules]) {
+      if (s.pointer !== e.pointerId) continue;
       const held = Math.hypot(s.dx, s.dy) >= KNOB_DEADZONE;
-      if (!cancelled && held) {
-        this.aim = Math.atan2(s.dy, s.dx);
-        this.fireQueued = true;
-      } else if (!cancelled && !s.dragged) {
-        this.aim = this.assist.autoAim() ?? this.aim;
-        this.fireQueued = true;
+      if (!cancelled && (held || !s.dragged)) {
+        this.aim = held ? Math.atan2(s.dy, s.dx) : (this.assist.autoAim() ?? this.aim);
+        this.aimHold = AIM_HOLD;
+        if (s === this.attack) this.fireQueued = true;
+        else this.moduleQueued[this.modules.indexOf(s)] = true;
       }
       // Dragging back to the middle before letting go cancels the shot.
       Object.assign(s, newStick());
@@ -173,19 +200,22 @@ export class Input {
       moveX = this.move.dx;
       moveY = this.move.dy;
     }
-    const firing = this.fireQueued;
+    const holding = this.aimHold > 0;
+    this.aimHold = Math.max(0, this.aimHold - 1);
     if (this.touchMode) {
       const aiming = this.aimingAngle();
-      // Face where you walk unless you are aiming or the queued shot needs its angle.
-      if (!firing && aiming !== null) this.aim = aiming;
-      else if (!firing && this.attack.pointer === null && (moveX || moveY)) this.aim = Math.atan2(moveY, moveX);
+      // Face where you walk unless you are aiming or a queued shot needs its angle.
+      if (!holding && aiming !== null) this.aim = aiming;
+      else if (!holding && this.attack.pointer === null && (moveX || moveY)) this.aim = Math.atan2(moveY, moveX);
     } else {
       this.aim = this.assist.screenAngle(this.mouseX, this.mouseY);
     }
     const cmd: InputCmd = {
-      seq: ++this.seq, moveX, moveY, aim: this.aim, fire: firing || this.mouseDown, dash: this.dashQueued,
+      seq: ++this.seq, moveX, moveY, aim: this.aim, fire: this.fireQueued || this.mouseDown, dash: this.dashQueued,
+      modA: this.moduleQueued[0], modB: this.moduleQueued[1],
     };
     this.fireQueued = this.dashQueued = false;
+    this.moduleQueued.fill(false);
     return cmd;
   }
 }

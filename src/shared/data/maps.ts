@@ -14,12 +14,15 @@ export interface ArenaMap {
   width: number;
   height: number;
   blocks: Block[];
+  /** Fight start points. The first two are a mirrored pair, for duels. */
+  starts: [number, number][];
 }
 
 export const FOUNDRY: ArenaMap = {
   id: 'foundry',
   width: 30,
   height: 22,
+  starts: [[3.5, 8.5], [26.5, 13.5], [15, 2], [15, 20]],
   blocks: [
     { x: 6, y: 5, w: 2, h: 2, kind: 'boiler' },
     { x: 22, y: 15, w: 2, h: 2, kind: 'boiler' },

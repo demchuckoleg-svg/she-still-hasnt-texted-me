@@ -1,35 +1,48 @@
 import { BOTS, SPAWN_TIME, type BotKind } from '../data/bots';
 import type { ArenaMap } from '../data/maps';
-import { CHASSIS, RIVET, type ChassisId } from '../data/parts';
+import type { ModuleStats, Stats } from '../data/parts';
 import { separateBots, stepBot } from './botAI';
 import { FlowField } from './flowField';
-import { insideBlock, segmentDistSq } from './geometry';
-import { stepMovement } from './movement';
+import { hasLineOfSight, insideBlock, segmentDistSq } from './geometry';
+import { frozenInput, newPilot, SHOVE_FADE, stepPilot, weaponShots } from './pilot';
 import { Rng } from './rng';
 import {
-  BOT_TEAM,
-  DT,
-  IDLE_INPUT,
-  type Bot,
-  type InputCmd,
-  type Projectile,
-  type Robot,
-  type SimEvent,
+  BOT_TEAM, DT, IDLE_INPUT,
+  type Bot, type InputCmd, type Projectile, type ProjectileKind, type Robot, type SimEvent, type Turret,
 } from './types';
 
-const FIRE_BUFFER = 0.2;
 const FLOW_REBUILD_TICKS = 6;
+/** Robots hurt each other far less than they hurt bots, so fights last seconds, not a blink. */
+export const PVP_DAMAGE = 0.42;
+const PVP_LIFESTEAL = 0.5;
+const SHIELD_TIME = 3;
+const TURRET_LIFE = 8;
+const TURRET_RANGE = 7.5;
+const TURRET_RADIUS = 0.45;
+const SHOCK_RADIUS = 3.4;
+const CHAIN_RANGE = 4;
 
-/** Friendly fire is off within a team. In waves every robot is on its own team against team 0. */
+/** Friendly fire is off within a team. */
 export function canDamage(sourceTeam: number, targetTeam: number): boolean {
   return sourceTeam !== targetTeam;
+}
+
+interface Hittable {
+  id: number;
+  x: number;
+  y: number;
 }
 
 /** One headless fight: robots, bots, projectiles and a map, advanced in fixed ticks. */
 export class Arena {
   tick = 0;
+  /** Countdown: robots can look around, nothing else happens. */
+  frozen = false;
+  /** Safe radius around the map centre. Outside it, steam burns. */
+  steam = Infinity;
   readonly robots: Robot[] = [];
   bots: Bot[] = [];
+  turrets: Turret[] = [];
   projectiles: Projectile[] = [];
   /** Things that happened since the caller last cleared it. */
   events: SimEvent[] = [];
@@ -42,22 +55,23 @@ export class Arena {
     this.flow = new FlowField(map);
   }
 
-  addRobot(chassis: ChassisId, team: number, x: number, y: number): Robot {
-    const hp = CHASSIS[chassis].hp;
+  addRobot(slot: number, stats: Stats, x: number, y: number): Robot {
     const robot: Robot = {
-      id: this.nextId++, team, chassis, x, y, vx: 0, vy: 0, aim: 0, hp, maxHp: hp,
-      dashTimer: 0, dashCooldown: 0, dashX: 0, dashY: 0,
-      charges: RIVET.charges, reloadTimer: 0, fireTimer: 0, fireBuffer: 0, alive: true,
+      ...newPilot(x, y, stats),
+      id: this.nextId++, slot, team: slot + 1, stats,
+      aim: Math.atan2(this.map.height / 2 - y, this.map.width / 2 - x),
+      hp: stats.maxHp, maxHp: stats.maxHp, shield: 0, shieldTimer: 0,
+      alive: true, damageDealt: 0, kills: 0, diedAt: -1,
     };
     this.robots.push(robot);
     return robot;
   }
 
-  spawnBot(kind: BotKind, x: number, y: number): Bot {
-    const hp = BOTS[kind].hp;
+  spawnBot(kind: BotKind, x: number, y: number, hpScale = 1, damageScale = 1): Bot {
+    const hp = Math.round(BOTS[kind].hp * hpScale);
     const bot: Bot = {
       id: this.nextId++, kind, x, y, vx: 0, vy: 0, aim: Math.PI / 2, hp, maxHp: hp,
-      state: 'spawn', timer: SPAWN_TIME, hasHit: false,
+      damage: BOTS[kind].damage * damageScale, state: 'spawn', timer: SPAWN_TIME, hasHit: false,
     };
     this.bots.push(bot);
     return bot;
@@ -77,91 +91,185 @@ export class Arena {
   }
 
   step(inputs: ReadonlyMap<number, InputCmd>): void {
-    if (this.tick % FLOW_REBUILD_TICKS === 0) this.flow.rebuild(this.robots.filter((r) => r.alive));
     this.tick++;
-    for (const r of this.robots) if (r.alive) this.stepRobot(r, inputs.get(r.id) ?? { ...IDLE_INPUT, aim: r.aim });
+    for (const r of this.robots) {
+      if (!r.alive) continue;
+      const input = inputs.get(r.id) ?? { ...IDLE_INPUT, aim: r.aim };
+      this.stepRobot(r, this.frozen ? frozenInput(input) : input);
+    }
+    if (this.frozen) return;
+    if (this.bots.length && this.tick % FLOW_REBUILD_TICKS === 0) this.flow.rebuild(this.robots.filter((r) => r.alive));
     for (const b of this.bots) stepBot(this, b, DT);
     separateBots(this);
-    this.stepProjectiles();
+    for (const t of this.turrets) this.stepTurret(t);
+    this.projectiles = this.projectiles.filter((p) => this.stepProjectile(p));
+    this.stepSteam();
     this.bots = this.bots.filter((b) => b.hp > 0);
+    this.turrets = this.turrets.filter((t) => t.hp > 0 && t.life > 0);
   }
 
   private stepRobot(r: Robot, input: InputCmd): void {
-    r.aim = input.aim;
-    if (stepMovement(r, r.chassis, input, this.map, DT)) {
-      this.events.push({ type: 'dash', robotId: r.id, x: r.x, y: r.y });
-    }
-
-    if (r.charges < RIVET.charges) {
-      r.reloadTimer += DT;
-      if (r.reloadTimer >= RIVET.reload) {
-        r.reloadTimer -= RIVET.reload;
-        r.charges++;
-      }
-    } else {
-      r.reloadTimer = 0;
-    }
-
-    r.fireTimer = Math.max(0, r.fireTimer - DT);
-    r.fireBuffer = input.fire ? FIRE_BUFFER : Math.max(0, r.fireBuffer - DT);
-    if (r.fireBuffer > 0 && r.fireTimer <= 0 && r.charges > 0) {
-      r.fireBuffer = 0;
-      r.fireTimer = RIVET.interval;
-      r.charges--;
-      this.fireRivets(r);
-    }
+    if (r.stun <= 0) r.aim = input.aim;
+    r.shieldTimer = Math.max(0, r.shieldTimer - DT);
+    if (r.shieldTimer <= 0) r.shield = 0;
+    const act = stepPilot(r, r.stats, input, this.map, DT);
+    if (act.dashed) this.events.push({ type: 'dash', ownerId: r.id, x: r.x, y: r.y });
+    if (act.fired) this.fireWeapon(r, input.seq);
+    if (act.modA) this.useModule(r, r.stats.modules[0]!, input.seq);
+    if (act.modB) this.useModule(r, r.stats.modules[1]!, input.seq);
   }
 
-  private fireRivets(r: Robot): void {
-    const muzzle = CHASSIS[r.chassis].radius + 0.25;
-    const x = r.x + Math.cos(r.aim) * muzzle;
-    const y = r.y + Math.sin(r.aim) * muzzle;
-    this.events.push({ type: 'shot', ownerId: r.id, x, y, angle: r.aim, kind: 'rivet' });
-    for (let i = 0; i < RIVET.pellets; i++) {
-      const t = i / (RIVET.pellets - 1) - 0.5;
-      const angle = r.aim + t * RIVET.spread;
-      const speed = RIVET.speed * this.rng.range(0.93, 1.05);
-      this.projectiles.push({
-        id: this.nextId++, kind: 'rivet', ownerId: r.id, team: r.team, x, y,
-        vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
-        radius: RIVET.projectileRadius, damage: RIVET.damage, range: RIVET.range,
-      });
-    }
-  }
-
-  fireBolt(bot: Bot, damage: number, speed: number, range: number): void {
-    const x = bot.x + Math.cos(bot.aim) * 0.6;
-    const y = bot.y + Math.sin(bot.aim) * 0.6;
-    this.events.push({ type: 'shot', ownerId: bot.id, x, y, angle: bot.aim, kind: 'bolt' });
+  private launch(
+    kind: ProjectileKind, ownerId: number, team: number, x: number, y: number, vx: number, vy: number,
+    radius: number, damage: number, range: number, extra: Partial<Projectile> = {},
+  ): void {
     this.projectiles.push({
-      id: this.nextId++, kind: 'bolt', ownerId: bot.id, team: BOT_TEAM, x, y,
-      vx: Math.cos(bot.aim) * speed, vy: Math.sin(bot.aim) * speed, radius: 0.2, damage, range,
+      id: this.nextId++, kind, ownerId, team, x, y, vx, vy, ox: x, oy: y, born: this.tick,
+      radius, damage, range, chains: 0, bounces: 0, shot: 0, pellet: 0, cut: [], ...extra,
     });
   }
 
-  damageRobot(r: Robot, damage: number, angle: number): void {
-    if (!r.alive || r.dashTimer > 0) return;
-    r.hp = Math.max(0, r.hp - damage);
-    this.events.push({ type: 'hit', targetId: r.id, x: r.x, y: r.y, damage, angle });
-    if (r.hp <= 0) {
-      r.alive = false;
-      this.events.push({ type: 'death', targetId: r.id, x: r.x, y: r.y });
+  private fireWeapon(r: Robot, seq: number): void {
+    const s = r.stats;
+    weaponShots(s, r.x, r.y, r.aim).forEach((p, pellet) => {
+      if (pellet === 0) this.events.push({ type: 'shot', ownerId: r.id, x: p.x, y: p.y, angle: r.aim, kind: p.kind });
+      this.launch(p.kind, r.id, r.team, p.x, p.y, p.vx, p.vy, s.shotRadius, s.damage, s.range, {
+        chains: s.chains, bounces: s.bounces, shot: seq & 0xffff, pellet,
+      });
+    });
+  }
+
+  private useModule(r: Robot, m: ModuleStats, seq: number): void {
+    switch (m.id) {
+      case 'shield':
+        r.shield = m.power;
+        r.shieldTimer = SHIELD_TIME;
+        this.events.push({ type: 'shield', ownerId: r.id, x: r.x, y: r.y });
+        break;
+      case 'turret': {
+        const p = { x: r.x + Math.cos(r.aim) * 1.3, y: r.y + Math.sin(r.aim) * 1.3 };
+        // Set it down beside you if there's a wall in the way.
+        if (this.map.blocks.some((b) => insideBlock(b, p.x, p.y, 0.4))) Object.assign(p, { x: r.x, y: r.y });
+        this.turrets.push({
+          id: this.nextId++, slot: r.slot, team: r.team, x: p.x, y: p.y, aim: r.aim,
+          hp: 40, life: TURRET_LIFE, fireTimer: 0.4, damage: m.power,
+        });
+        break;
+      }
+      case 'hook':
+        this.events.push({ type: 'shot', ownerId: r.id, x: r.x, y: r.y, angle: r.aim, kind: 'hook' });
+        this.launch('hook', r.id, r.team, r.x, r.y, Math.cos(r.aim) * 22, Math.sin(r.aim) * 22, 0.34, m.power, 8.5, {
+          shot: seq & 0xffff, pellet: 255,
+        });
+        break;
+      case 'tesla':
+        this.events.push({ type: 'wave', ownerId: r.id, x: r.x, y: r.y, radius: SHOCK_RADIUS });
+        for (const b of this.bots) {
+          if (b.state === 'spawn' || Math.hypot(b.x - r.x, b.y - r.y) > SHOCK_RADIUS) continue;
+          const a = Math.atan2(b.y - r.y, b.x - r.x);
+          this.damageBot(b, m.power, a, r);
+          b.vx = Math.cos(a) * 13;
+          b.vy = Math.sin(a) * 13;
+          b.state = 'recover';
+          b.timer = 0.6;
+        }
+        for (const o of this.robots) {
+          if (!o.alive || !canDamage(r.team, o.team) || Math.hypot(o.x - r.x, o.y - r.y) > SHOCK_RADIUS) continue;
+          const a = Math.atan2(o.y - r.y, o.x - r.x);
+          if (!this.damageRobot(o, m.power, a, r)) continue;
+          o.kx = Math.cos(a) * 14;
+          o.ky = Math.sin(a) * 14;
+        }
+        for (const t of this.turrets) {
+          if (canDamage(r.team, t.team) && Math.hypot(t.x - r.x, t.y - r.y) < SHOCK_RADIUS) this.damageTurret(t, m.power, 0, r);
+        }
+        break;
     }
   }
 
-  damageBot(b: Bot, damage: number, angle: number): void {
+  fireBolt(bot: Bot, speed: number, range: number): void {
+    const x = bot.x + Math.cos(bot.aim) * 0.6;
+    const y = bot.y + Math.sin(bot.aim) * 0.6;
+    this.events.push({ type: 'shot', ownerId: bot.id, x, y, angle: bot.aim, kind: 'bolt' });
+    this.launch('bolt', bot.id, BOT_TEAM, x, y, Math.cos(bot.aim) * speed, Math.sin(bot.aim) * speed, 0.2, bot.damage, range);
+  }
+
+  private stepTurret(t: Turret): void {
+    t.life -= DT;
+    t.fireTimer -= DT;
+    let best: Hittable | null = null;
+    let bestD = TURRET_RANGE;
+    const consider = (e: Hittable) => {
+      const d = Math.hypot(e.x - t.x, e.y - t.y);
+      if (d < bestD && hasLineOfSight(t, e, this.map)) {
+        bestD = d;
+        best = e;
+      }
+    };
+    for (const b of this.bots) if (b.hp > 0 && b.state !== 'spawn') consider(b);
+    for (const r of this.robots) if (r.alive && canDamage(t.team, r.team)) consider(r);
+    if (!best) return;
+    const target = best as Hittable;
+    t.aim = Math.atan2(target.y - t.y, target.x - t.x);
+    if (t.fireTimer > 0) return;
+    t.fireTimer = 0.34;
+    const owner = this.robots.find((r) => r.slot === t.slot);
+    const x = t.x + Math.cos(t.aim) * 0.6;
+    const y = t.y + Math.sin(t.aim) * 0.6;
+    this.events.push({ type: 'shot', ownerId: t.id, x, y, angle: t.aim, kind: 'slug' });
+    this.launch('slug', owner?.id ?? t.id, t.team, x, y, Math.cos(t.aim) * 15, Math.sin(t.aim) * 15, 0.13, t.damage, TURRET_RANGE + 1);
+  }
+
+  private credit(source: Robot | null, dealt: number, pvp: boolean): void {
+    if (!source) return;
+    source.damageDealt += dealt;
+    if (source.alive && source.stats.lifesteal > 0) {
+      source.hp = Math.min(source.maxHp, source.hp + dealt * source.stats.lifesteal * (pvp ? PVP_LIFESTEAL : 1));
+    }
+  }
+
+  /** Returns false if the robot dodged it. `source` is null for bots and steam. */
+  damageRobot(r: Robot, raw: number, angle: number, source: Robot | null, dodgeable = true): boolean {
+    if (!r.alive || (dodgeable && r.dashTimer > 0)) return false;
+    let damage = source ? raw * PVP_DAMAGE : raw;
+    const soaked = Math.min(r.shield, damage);
+    r.shield -= soaked;
+    damage = Math.min(damage - soaked, r.hp);
+    r.hp -= damage;
+    if (damage > 0) this.credit(source, damage, true);
+    if (dodgeable) {
+      this.events.push({ type: 'hit', targetId: r.id, sourceId: source?.id ?? 0, x: r.x, y: r.y, damage, angle });
+    }
+    if (r.hp <= 0.001) {
+      r.hp = 0;
+      r.alive = false;
+      r.diedAt = this.tick;
+      if (source) source.kills++;
+      this.events.push({ type: 'death', targetId: r.id, x: r.x, y: r.y, big: 1 });
+    }
+    return true;
+  }
+
+  damageBot(b: Bot, damage: number, angle: number, source: Robot | null): void {
     if (b.hp <= 0) return;
+    this.credit(source, Math.min(b.hp, damage), false);
     b.hp -= damage;
     if (b.state !== 'lunge') {
       b.vx += Math.cos(angle) * 1.6;
       b.vy += Math.sin(angle) * 1.6;
     }
-    this.events.push({ type: 'hit', targetId: b.id, x: b.x, y: b.y, damage, angle });
-    if (b.hp <= 0) this.events.push({ type: 'death', targetId: b.id, x: b.x, y: b.y });
+    this.events.push({ type: 'hit', targetId: b.id, sourceId: source?.id ?? 0, x: b.x, y: b.y, damage, angle });
+    if (b.hp <= 0) {
+      if (source) source.kills++;
+      this.events.push({ type: 'death', targetId: b.id, x: b.x, y: b.y, big: 0 });
+    }
   }
 
-  private stepProjectiles(): void {
-    this.projectiles = this.projectiles.filter((p) => this.stepProjectile(p));
+  private damageTurret(t: Turret, damage: number, angle: number, source: Robot | null): void {
+    if (t.hp <= 0) return;
+    t.hp -= damage;
+    this.events.push({ type: 'hit', targetId: t.id, sourceId: source?.id ?? 0, x: t.x, y: t.y, damage, angle });
+    if (t.hp <= 0) this.events.push({ type: 'death', targetId: t.id, x: t.x, y: t.y, big: 0 });
   }
 
   /** Returns false once the projectile is spent. */
@@ -172,44 +280,121 @@ export class Arena {
     p.y += p.vy * DT;
     p.range -= Math.hypot(p.vx, p.vy) * DT;
     const angle = Math.atan2(p.vy, p.vx);
+    const source = this.robots.find((r) => r.id === p.ownerId) ?? null;
 
-    // Hit whatever is closest to where the projectile started this tick.
-    let hitRobot: Robot | null = null;
-    let hitBot: Bot | null = null;
-    let bestD = Infinity;
+    if (!this.hitTargets(p, ax, ay, angle, source)) return false;
+
+    const { width, height, blocks } = this.map;
+    const mx = (ax + p.x) / 2;
+    const my = (ay + p.y) / 2;
+    const solid = (x: number, y: number) =>
+      x < 0 || y < 0 || x > width || y > height || blocks.some((b) => insideBlock(b, x, y));
+    if (solid(p.x, p.y) || solid(mx, my)) {
+      this.events.push({ type: 'impact', x: mx, y: my, angle, kind: p.kind });
+      if (p.bounces <= 0) return false;
+      p.bounces--;
+      p.cut = [];
+      const flipX = solid(p.x, ay);
+      const flipY = solid(ax, p.y);
+      if (flipX || !flipY) p.vx = -p.vx;
+      if (flipY || !flipX) p.vy = -p.vy;
+      p.x = p.ox = ax;
+      p.y = p.oy = ay;
+      p.born = this.tick;
+    }
+    return p.range > 0;
+  }
+
+  /** Damages whatever the projectile crossed this tick, nearest first. Returns false if that used it up. */
+  private hitTargets(p: Projectile, ax: number, ay: number, angle: number, source: Robot | null): boolean {
+    const crossed: { d: number; id: number; hit: () => void }[] = [];
+    const test = (e: Hittable, radius: number, hit: () => void) => {
+      const reach = radius + p.radius;
+      if (p.cut.includes(e.id) || segmentDistSq(ax, ay, p.x, p.y, e.x, e.y) >= reach * reach) return;
+      crossed.push({ d: (e.x - ax) ** 2 + (e.y - ay) ** 2, id: e.id, hit });
+    };
     for (const r of this.robots) {
       if (!r.alive || r.dashTimer > 0 || !canDamage(p.team, r.team)) continue;
-      const reach = CHASSIS[r.chassis].radius + p.radius;
-      const d = (r.x - ax) ** 2 + (r.y - ay) ** 2;
-      if (d < bestD && segmentDistSq(ax, ay, p.x, p.y, r.x, r.y) < reach * reach) {
-        bestD = d;
-        hitRobot = r;
-      }
+      test(r, r.stats.radius, () => {
+        this.damageRobot(r, p.damage, angle, source);
+        if (p.kind === 'hook' && source) this.reel(r, source);
+        if (p.chains) this.chain(p, r, source);
+      });
+    }
+    for (const t of this.turrets) {
+      if (t.hp > 0 && canDamage(p.team, t.team)) test(t, TURRET_RADIUS, () => this.damageTurret(t, p.damage, angle, source));
     }
     if (canDamage(p.team, BOT_TEAM)) {
       for (const b of this.bots) {
         if (b.hp <= 0 || b.state === 'spawn') continue;
-        const reach = BOTS[b.kind].radius + p.radius;
-        const d = (b.x - ax) ** 2 + (b.y - ay) ** 2;
-        if (d < bestD && segmentDistSq(ax, ay, p.x, p.y, b.x, b.y) < reach * reach) {
-          bestD = d;
-          hitBot = b;
-          hitRobot = null;
-        }
+        test(b, BOTS[b.kind].radius, () => {
+          this.damageBot(b, p.damage, angle, source);
+          if (p.kind === 'hook' && source) {
+            const d = Math.max(0, Math.hypot(source.x - b.x, source.y - b.y) - 1.4);
+            b.x -= Math.cos(angle) * d;
+            b.y -= Math.sin(angle) * d;
+            b.state = 'recover';
+            b.timer = 0.8;
+          }
+          if (p.chains) this.chain(p, b, source);
+        });
       }
     }
-    if (hitBot) this.damageBot(hitBot, p.damage, angle);
-    else if (hitRobot) this.damageRobot(hitRobot, p.damage, angle);
-    if (hitBot || hitRobot) return false;
-
-    const { width, height, blocks } = this.map;
-    const outside = p.x < 0 || p.y < 0 || p.x > width || p.y > height;
-    const mx = (ax + p.x) / 2;
-    const my = (ay + p.y) / 2;
-    if (outside || blocks.some((b) => insideBlock(b, p.x, p.y) || insideBlock(b, mx, my))) {
-      this.events.push({ type: 'impact', x: mx, y: my, angle, kind: p.kind });
-      return false;
+    if (!crossed.length) return true;
+    crossed.sort((a, b) => a.d - b.d);
+    const cuts = p.kind === 'saw';
+    for (const c of cuts ? crossed : crossed.slice(0, 1)) {
+      p.cut.push(c.id);
+      c.hit();
     }
-    return p.range > 0;
+    return cuts;
+  }
+
+  /** Yanks a hooked robot toward the one who caught it. */
+  private reel(target: Robot, by: Robot): void {
+    const d = Math.hypot(by.x - target.x, by.y - target.y);
+    // The shove fades each tick, so this start speed adds up to the gap and stops just short.
+    const speed = (Math.max(0, d - 1.6) * (1 - Math.exp(-SHOVE_FADE * DT))) / DT;
+    target.kx = ((by.x - target.x) / (d || 1)) * speed;
+    target.ky = ((by.y - target.y) / (d || 1)) * speed;
+    target.stun = Math.max(target.stun, 0.4);
+  }
+
+  private chain(p: Projectile, from: Hittable, source: Robot | null): void {
+    const struck = new Set([from.id]);
+    let at = from;
+    let damage = p.damage;
+    for (let i = 0; i < p.chains; i++) {
+      damage *= 0.7;
+      let next: { e: Hittable; hit: (a: number) => void } | null = null;
+      let bestD = CHAIN_RANGE;
+      const consider = (e: Hittable, hit: (a: number) => void) => {
+        const d = Math.hypot(e.x - at.x, e.y - at.y);
+        if (struck.has(e.id) || d >= bestD) return;
+        bestD = d;
+        next = { e, hit };
+      };
+      for (const b of this.bots) if (b.hp > 0 && b.state !== 'spawn') consider(b, (a) => this.damageBot(b, damage, a, source));
+      for (const r of this.robots) if (r.alive && canDamage(p.team, r.team)) consider(r, (a) => this.damageRobot(r, damage, a, source));
+      if (!next) return;
+      const { e, hit } = next as { e: Hittable; hit: (a: number) => void };
+      this.events.push({ type: 'arc', x: at.x, y: at.y, x2: e.x, y2: e.y });
+      struck.add(e.id);
+      hit(Math.atan2(e.y - at.y, e.x - at.x));
+      at = e;
+    }
+  }
+
+  private stepSteam(): void {
+    if (!Number.isFinite(this.steam)) return;
+    for (const r of this.robots) {
+      if (!r.alive || Math.hypot(r.x - this.map.width / 2, r.y - this.map.height / 2) <= this.steam) continue;
+      // Ignores shields and dashes; hurts more as the circle shrinks.
+      const rate = 0.1 + 0.25 * Math.max(0, 1 - this.steam / 12);
+      const shield = r.shield;
+      r.shield = 0;
+      this.damageRobot(r, r.maxHp * rate * DT, 0, null, false);
+      r.shield = shield;
+    }
   }
 }

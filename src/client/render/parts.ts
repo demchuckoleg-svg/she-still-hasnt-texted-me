@@ -136,8 +136,14 @@ export interface PartMaterial {
   flash: { value: number };
 }
 
+export interface MaterialOpts {
+  teamColor?: number;
+  /** Player seat. Marked pixels get that player's outline and a rim light; scenery and bots don't. */
+  slot?: number;
+}
+
 /** One per character, so each can flash and wear its own colour. All of them share one GPU program. */
-export function makePartMaterial(teamColor = 0xffffff): PartMaterial {
+export function makePartMaterial({ teamColor = 0xffffff, slot = -1 }: MaterialOpts = {}): PartMaterial {
   plate ??= makePlateTexture();
   const material = new THREE.MeshPhongMaterial({
     map: plate,
@@ -147,22 +153,30 @@ export function makePartMaterial(teamColor = 0xffffff): PartMaterial {
   });
   const flash = { value: 0 };
   const team = { value: new THREE.Color(teamColor) };
+  // Opaque materials skip blending, so alpha is free to carry the seat to the outline pass.
+  const mark = { value: 1 - (slot + 1) / 16 };
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uFlash = flash;
     shader.uniforms.uTeam = team;
+    shader.uniforms.uMark = mark;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 fx;\nvarying vec2 vFx;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFx = fx;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uFlash;\nuniform vec3 uTeam;\nvarying vec2 vFx;')
+      .replace('#include <common>', '#include <common>\nuniform float uFlash;\nuniform vec3 uTeam;\nuniform float uMark;\nvarying vec2 vFx;')
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(vec3(1.0), uTeam, vFx.y);')
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         totalEmissiveRadiance += vColor.rgb * vFx.x * 2.2;
-        totalEmissiveRadiance += diffuseColor.rgb * vFx.y * 0.25;
+        totalEmissiveRadiance += diffuseColor.rgb * vFx.y * 0.45;
+        if (uMark < 0.99) {
+          float rim = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.2);
+          totalEmissiveRadiance += (uTeam * 0.7 + 0.3) * rim * 0.75 + diffuseColor.rgb * 0.1;
+        }
         totalEmissiveRadiance += vec3(1.0, 0.9, 0.75) * uFlash;`,
-      );
+      )
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = uMark;');
   };
   material.customProgramCacheKey = () => 'cogfall-part';
   return { material, flash };

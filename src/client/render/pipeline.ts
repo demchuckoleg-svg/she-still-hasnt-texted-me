@@ -9,6 +9,7 @@ uniform sampler2D tColor;
 uniform sampler2D tDepth;
 uniform vec2 uPixel;
 uniform float uDepthRange;
+uniform vec3 uTeams[8];
 varying vec2 vUv;
 
 float depthAt(vec2 o) { return texture2D(tDepth, vUv + o * uPixel).r * uDepthRange; }
@@ -30,6 +31,18 @@ void main() {
                     max(depthAt(vec2(0.0, 1.0)), depthAt(vec2(0.0, -1.0)))) - d;
   float glowing = smoothstep(0.9, 1.4, max(c.r, max(c.g, c.b)));
   c *= mix(1.0, 0.2, smoothstep(0.3, 0.5, step1) * (1.0 - glowing));
+
+  // Player-coloured outline just outside each robot, so they lift off the background.
+  if (texture2D(tColor, vUv).a > 0.95) {
+    for (int i = 0; i < 8; i++) {
+      float a = float(i) * 0.7853982;
+      vec2 o = floor(vec2(cos(a), sin(a)) * 1.3 + 0.5);
+      float mark = texture2D(tColor, vUv + o * uPixel).a;
+      if (mark > 0.95 || depthAt(o) > d + 0.4) continue;
+      int slot = int((1.0 - mark) * 16.0 - 0.5);
+      for (int s = 0; s < 8; s++) if (s == slot) c = uTeams[s] * 0.92;
+    }
+  }
 
   // Cheap glow: two rings of taps around bright pixels.
   vec3 glow = vec3(0.0);
@@ -72,7 +85,7 @@ export class Pipeline {
   private width = 1;
   private height = 1;
 
-  constructor(readonly canvas: HTMLCanvasElement) {
+  constructor(readonly canvas: HTMLCanvasElement, teamColors: readonly number[]) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
@@ -88,6 +101,7 @@ export class Pipeline {
         tColor: { value: this.target.texture },
         tDepth: { value: this.target.depthTexture },
         uPixel: { value: new THREE.Vector2() },
+        uTeams: { value: teamColors.map((c) => new THREE.Color(c)) },
         uDepthRange: { value: this.camera.far - this.camera.near },
       },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',

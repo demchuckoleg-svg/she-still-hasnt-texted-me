@@ -1,5 +1,5 @@
-import { CHASSIS, RIVET } from '../../shared/data/parts';
-import type { Robot } from '../../shared/sim/types';
+import { MODULES, type Stats } from '../../shared/data/parts';
+import type { PilotState } from '../../shared/sim/types';
 import type { Input, StickView } from '../input/input';
 import type { Pipeline } from './pipeline';
 
@@ -80,17 +80,33 @@ export class Overlay {
     g.fillRect(x, y, w * Math.max(0, Math.min(1, frac)), Math.ceil(h / 3));
   }
 
-  robotBars(r: Robot, x: number, z: number, name: string, color: string): void {
-    const p = this.pipe.project(x, 2.95, z);
+  name(x: number, z: number, height: number, name: string, color: string, size = 17): void {
+    const p = this.pipe.project(x, height, z);
+    this.text(name, p.x, p.y, size, color);
+  }
+
+  /** `own` adds your charge pips. */
+  robotBars(
+    r: { hp: number; maxHp: number; shield: number }, x: number, z: number, name: string, color: string,
+    own: { stats: Stats; pilot: PilotState } | null,
+  ): void {
+    const p = this.pipe.project(x, 3.3, z);
     const w = 74;
     const left = p.x - w / 2;
-    this.text(name, p.x, p.y - 8, 15, color);
-    this.bar(left, p.y, w, 9, r.hp / r.maxHp, r.hp / r.maxHp > 0.3 ? '#7be07a' : '#ff5a48');
+    const frac = r.hp / r.maxHp;
+    this.text(name, p.x, p.y - 8, 16, color);
+    this.bar(left, p.y, w, 9, frac, frac <= 0.3 ? '#ff5a48' : own ? '#7be07a' : '#ff9a5a');
+    if (r.shield > 0) {
+      this.g.fillStyle = 'rgba(79,242,255,0.85)';
+      this.g.fillRect(left, p.y, w * Math.min(1, r.shield / r.maxHp), 9);
+    }
+    if (!own) return;
+    const { stats, pilot } = own;
     const gap = 3;
-    const cw = (w - gap * (RIVET.charges - 1)) / RIVET.charges;
-    for (let i = 0; i < RIVET.charges; i++) {
-      const fill = i < r.charges ? 1 : i === r.charges ? r.reloadTimer / RIVET.reload : 0;
-      this.bar(left + i * (cw + gap), p.y + 13, cw, 4, fill, i < r.charges ? '#ffb03a' : '#9a6a3a');
+    const cw = (w - gap * (stats.charges - 1)) / stats.charges;
+    for (let i = 0; i < stats.charges; i++) {
+      const fill = i < pilot.charges ? 1 : i === pilot.charges ? pilot.reloadTimer / stats.reload : 0;
+      this.bar(left + i * (cw + gap), p.y + 13, cw, 4, fill, i < pilot.charges ? '#ffb03a' : '#9a6a3a');
     }
   }
 
@@ -99,20 +115,20 @@ export class Overlay {
     this.bar(p.x - 17, p.y, 34, 4, frac, '#ff5a48');
   }
 
-  /** Ground cone showing where a held shot will land. */
-  aimCone(x: number, z: number, angle: number, ready: boolean): void {
+  /** Ground shape showing where a held shot will go: a cone for a blast, a lane for a single shot. */
+  aimCone(x: number, z: number, angle: number, ready: boolean, stats: Stats): void {
     const g = this.g;
-    const half = RIVET.spread / 2;
-    const start = CHASSIS.automaton.radius;
+    const spread = Math.max(stats.spread, (stats.shotRadius * 2.4) / stats.range);
+    const half = spread / 2;
     const pt = (a: number, d: number) => this.pipe.project(x + Math.cos(a) * d, 0.05, z + Math.sin(a) * d);
     g.beginPath();
-    const s = pt(angle - half, start);
+    const s = pt(angle - half, stats.radius);
     g.moveTo(s.x, s.y);
     for (let i = 0; i <= 10; i++) {
-      const p = pt(angle - half + (RIVET.spread * i) / 10, RIVET.range);
+      const p = pt(angle - half + (spread * i) / 10, Math.min(stats.range, 12));
       g.lineTo(p.x, p.y);
     }
-    const e = pt(angle + half, start);
+    const e = pt(angle + half, stats.radius);
     g.lineTo(e.x, e.y);
     g.closePath();
     g.fillStyle = ready ? 'rgba(255,214,130,0.26)' : 'rgba(255,90,72,0.2)';
@@ -150,32 +166,44 @@ export class Overlay {
     g.globalAlpha = 1;
   }
 
-  touchControls(input: Input, r: Robot): void {
+  private button(b: { x: number; y: number; radius: number }, label: string, wait: number, color: string): void {
     const g = this.g;
-    this.stick(input.moveStick(), '#cbb9a4');
-    this.stick(input.attackStick(), r.charges > 0 ? '#ffb03a' : '#8a5a50');
-    const d = input.dashButton();
-    const wait = r.dashCooldown / CHASSIS[r.chassis].dashCooldown;
     g.globalAlpha = wait > 0 ? 0.55 : 0.9;
     g.fillStyle = 'rgba(26,17,19,0.55)';
     g.beginPath();
-    g.arc(d.x, d.y, d.radius, 0, Math.PI * 2);
+    g.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
     g.fill();
-    g.strokeStyle = '#4ff2ff';
+    g.strokeStyle = color;
     g.lineWidth = 4;
     g.beginPath();
-    g.arc(d.x, d.y, d.radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - wait));
+    g.arc(b.x, b.y, b.radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - wait));
     g.stroke();
-    this.text('DASH', d.x, d.y + 5, 16, '#d8fbff');
+    this.text(label, b.x, b.y + 5, 15, '#f1e2cd');
     g.globalAlpha = 1;
   }
 
-  /** Small dash meter under the crosshair for mouse players. */
-  dashMeter(r: Robot): void {
-    const wait = r.dashCooldown / CHASSIS[r.chassis].dashCooldown;
+  touchControls(input: Input, stats: Stats, p: PilotState): void {
+    this.stick(input.moveStick(), '#cbb9a4');
+    this.stick(input.attackStick(), p.charges > 0 ? '#ffb03a' : '#8a5a50');
+    this.button(input.dashButton(), 'DASH', p.dashCooldown / stats.dashCooldown, '#4ff2ff');
+    stats.modules.forEach((m, i) => {
+      if (m) this.button(input.moduleButton(i), MODULES[m.id].name.toUpperCase(), (i ? p.cdB : p.cdA) / m.cooldown, '#b98cff');
+    });
+  }
+
+  /** Dash and module meters along the bottom for mouse players. */
+  meters(stats: Stats, p: PilotState): void {
+    const items = [{ label: 'SPACE  dash', wait: p.dashCooldown / stats.dashCooldown, on: '#4ff2ff', off: '#2d7f8c' }];
+    stats.modules.forEach((m, i) => {
+      if (m) items.push({ label: `${i ? 'E' : 'Q'}  ${MODULES[m.id].name.toLowerCase()}`, wait: (i ? p.cdB : p.cdA) / m.cooldown, on: '#b98cff', off: '#5f4a80' });
+    });
     const y = window.innerHeight - 34;
-    const x = window.innerWidth / 2 - 60;
-    this.bar(x, y, 120, 8, 1 - wait, wait > 0 ? '#2d7f8c' : '#4ff2ff');
-    this.text('SPACE  dash', window.innerWidth / 2, y - 8, 15, '#d8fbff');
+    const step = 144;
+    let x = window.innerWidth / 2 - ((items.length - 1) * step) / 2;
+    for (const it of items) {
+      this.bar(x - 60, y, 120, 8, 1 - it.wait, it.wait > 0 ? it.off : it.on);
+      this.text(it.label, x, y - 8, 17, it.wait > 0 ? '#9a8d80' : '#f1e2cd');
+      x += step;
+    }
   }
 }

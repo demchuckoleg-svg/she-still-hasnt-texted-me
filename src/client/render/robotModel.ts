@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ChassisId, Loadout, ModuleId, WeaponId } from '../../shared/data/parts';
+import { cogCount, type ChassisId, type Loadout, type ModuleId, type WeaponId } from '../../shared/data/parts';
 import { makePartMaterial, METAL as M, PartBuilder, type PartMaterial } from './parts';
 
 /** Where a chassis carries things. Models face +Z; +X is the robot's left. */
@@ -49,10 +49,12 @@ const CHASSIS_MODELS: Record<ChassisId, ChassisModel> = {
       .box(0.34, 0.1, 0.08, 0, 0.88, 0.23, M.dark)
       .box(0.09, 0.07, 0.05, 0.09, 0.88, 0.27, M.cyan, { glow: 1 })
       .box(0.09, 0.07, 0.05, -0.09, 0.88, 0.27, M.cyan, { glow: 1 })
-      .box(0.07, 0.12, 0.4, 0, 1.15, 0, M.team, { team: true })
+      .box(0.1, 0.16, 0.48, 0, 1.17, 0, M.team, { team: true })
+      .box(0.4, 0.22, 0.08, 0, 0.6, 0.42, M.team, { team: true })
+      .box(0.5, 0.36, 0.08, 0, 0.4, -0.42, M.team, { team: true })
       // Shoulders
-      .ball(0.21, 0.5, 0.52, 0, M.team, { team: true })
-      .ball(0.21, -0.5, 0.52, 0, M.team, { team: true })
+      .ball(0.25, 0.52, 0.54, 0, M.team, { team: true })
+      .ball(0.25, -0.52, 0.54, 0, M.team, { team: true })
       .cyl(0.09, 0.11, 0.44, -0.24, 0.78, -0.3, M.iron)
       .cyl(0.13, 0.1, 0.08, -0.24, 0.98, -0.3, M.copper)
       .build(),
@@ -82,9 +84,10 @@ const CHASSIS_MODELS: Record<ChassisId, ChassisModel> = {
       .cyl(0.1, 0.1, 0.06, 0, 0.62, 0.31, M.cyan, { rx: Math.PI / 2, glow: 1 })
       .cyl(0.015, 0.015, 0.36, 0.14, 0.92, -0.05, M.steel, { rz: -0.2 }, 5)
       .ball(0.04, 0.18, 1.1, -0.05, M.ember, { glow: 1 })
+      .box(0.36, 0.09, 0.3, 0, 0.79, 0.04, M.team, { team: true })
       // Swept fins
-      .box(0.06, 0.32, 0.36, 0.34, 0.48, -0.12, M.team, { team: true, rx: -0.5, rz: -0.35 })
-      .box(0.06, 0.32, 0.36, -0.34, 0.48, -0.12, M.team, { team: true, rx: -0.5, rz: 0.35 })
+      .box(0.08, 0.42, 0.42, 0.34, 0.48, -0.12, M.team, { team: true, rx: -0.5, rz: -0.35 })
+      .box(0.08, 0.42, 0.42, -0.34, 0.48, -0.12, M.team, { team: true, rx: -0.5, rz: 0.35 })
       .cyl(0.06, 0.07, 0.34, -0.14, 0.56, -0.24, M.iron, { rx: -0.35 })
       .build(),
   },
@@ -113,12 +116,13 @@ const CHASSIS_MODELS: Record<ChassisId, ChassisModel> = {
       .box(0.05, 0.28, 0.1, -0.12, 0.32, 0.59, M.iron)
       .box(0.05, 0.28, 0.1, 0.02, 0.32, 0.59, M.iron)
       .box(0.05, 0.28, 0.1, 0.16, 0.32, 0.59, M.iron)
+      .box(0.8, 0.12, 0.06, 0, 0.62, 0.6, M.team, { team: true })
       // Low head
       .cyl(0.26, 0.32, 0.18, 0, 1.08, 0.1, M.brass, {}, 12)
       .box(0.36, 0.07, 0.08, 0, 1.08, 0.37, M.ember, { glow: 1 })
       .cyl(0.12, 0.26, 0.08, 0, 1.2, 0.1, M.gold)
-      .box(0.3, 0.24, 0.46, 0.68, 0.72, 0, M.team, { team: true, rz: -0.25 })
-      .box(0.3, 0.24, 0.46, -0.68, 0.72, 0, M.team, { team: true, rz: 0.25 })
+      .box(0.36, 0.28, 0.54, 0.7, 0.72, 0, M.team, { team: true, rz: -0.25 })
+      .box(0.36, 0.28, 0.54, -0.7, 0.72, 0, M.team, { team: true, rz: 0.25 })
       .cyl(0.12, 0.14, 0.56, -0.3, 1.06, -0.32, M.dark)
       .cyl(0.17, 0.13, 0.1, -0.3, 1.36, -0.32, M.copper)
       .cyl(0.09, 0.11, 0.36, 0.3, 1.0, -0.36, M.dark)
@@ -209,64 +213,181 @@ function geo(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometr
   return g;
 }
 
+/** Band around a levelled part: gold at level 2, glowing at level 3. */
+const TRIM = (level: number) => () => {
+  const b = new PartBuilder().ring(0.24, 0.045, 0, 0, 0, M.gold);
+  if (level >= 3) b.ring(0.3, 0.04, 0, 0, 0.05, M.cyan, { glow: 1 }).ring(0.3, 0.03, 0, 0, -0.06, M.violet, { glow: 1 });
+  return b.build();
+};
+
+const BODY_SCALE = 1.2;
+const MAX_BELT_COGS = 6;
+/** Seconds a part hangs in the air before the magnets win, and the whole flight. */
+const HOVER = 0.38;
+const FLIGHT = 0.95;
+const CRACKLE = 0.55;
+
+interface PartSpec {
+  key: string;
+  geometry: () => THREE.BufferGeometry;
+  parent: 'upper' | 'lower';
+  at: [number, number, number];
+  turn?: number;
+  level?: number;
+  trim?: { at: [number, number, number]; flat: boolean };
+}
+
+interface FittedPart {
+  key: string;
+  mesh: THREE.Mesh;
+  home: THREE.Vector3;
+  turn: number;
+  scale: number;
+  /** Set while the part is still being pulled in. */
+  flight: { t: number; from: THREE.Vector3; spin: THREE.Vector3 } | null;
+}
+
+/** What the model asks the effects system to draw. Points are only valid during the call. */
+export interface RobotHooks {
+  arc(from: THREE.Vector3, to: THREE.Vector3, power: number): void;
+  snap(at: THREE.Vector3): void;
+  eject(at: THREE.Vector3): void;
+  land(): void;
+}
+
 /** A robot assembled from its loadout. Everything it wears is a separate node on a socket. */
 export class RobotModel {
   readonly root = new THREE.Group();
   /** World position smoke should come from, refreshed by `animate`. */
   readonly chimney = new THREE.Vector3();
+  readonly chassis: ChassisId;
   private readonly look: PartMaterial;
+  private readonly body = new THREE.Group();
   private readonly upper = new THREE.Group();
   private readonly lower = new THREE.Group();
-  private readonly legs: THREE.Mesh[] = [];
-  private readonly weapon: THREE.Mesh;
-  private readonly weaponZ: number;
-  private readonly gears: THREE.Mesh[] = [];
-  private readonly sockets: Sockets;
+  private readonly parts = new Map<string, FittedPart>();
+  private readonly model: ChassisModel;
   private readonly ringMaterial = new THREE.MeshBasicMaterial();
   private walk = 0;
   private recoil = 0;
+  private jolt = 0;
+  private crackle = 0;
+  private arcTimer = 0;
+  private leanX = 0;
+  private leanZ = 0;
+  private drop = 0;
+  private squash = 0;
 
-  constructor(readonly loadout: Loadout, color: number) {
-    this.look = makePartMaterial(color);
-    const model = CHASSIS_MODELS[loadout.chassis];
-    const s = (this.sockets = model.sockets);
-    const c = loadout.chassis;
-
-    for (const side of [1, -1]) {
-      const leg = this.mesh(geo(`leg:${c}`, model.leg), this.lower);
-      leg.position.set(s.hip.x * side, s.hip.y, 0);
-      this.legs.push(leg);
-    }
-    this.upper.position.y = s.upperY;
-    this.mesh(geo(`torso:${c}`, model.torso), this.upper);
-    this.mesh(geo('offArm', OFF_ARM), this.upper).position.set(...s.offArm);
-    this.weapon = this.mesh(geo(`weapon:${loadout.weapon}`, WEAPON_MODELS[loadout.weapon]), this.upper);
-    this.weapon.position.set(...s.weapon);
-    this.weaponZ = s.weapon[2];
-    if (loadout.moduleA) {
-      this.mesh(geo(`module:${loadout.moduleA}`, MODULE_MODELS[loadout.moduleA]), this.upper).position.set(...s.moduleA);
-    }
-    if (loadout.moduleB) {
-      this.mesh(geo(`module:${loadout.moduleB}`, MODULE_MODELS[loadout.moduleB]), this.upper).position.set(...s.moduleB);
-    }
-    const core = this.mesh(geo('gear', GEAR), this.upper);
-    core.position.set(...s.gear);
-    this.gears.push(core);
-    // Passive cogs hang around the belt, starting at the sides.
-    for (let i = 0; i < Math.min(loadout.cogs, 6); i++) {
-      const a = [0.9, -0.9, 1.6, -1.6, 2.4, -2.4][i];
-      const cog = this.mesh(geo('belt', BELT_COG), this.upper);
-      cog.position.set(Math.sin(a) * s.belt.r, s.belt.y, Math.cos(a) * s.belt.r);
-      cog.rotation.y = a;
-      this.gears.push(cog);
-    }
-    this.root.add(this.lower, this.upper);
+  constructor(loadout: Loadout, color: number, slot: number, private readonly hooks: RobotHooks) {
+    this.chassis = loadout.chassis;
+    this.model = CHASSIS_MODELS[loadout.chassis];
+    this.look = makePartMaterial({ teamColor: color, slot });
+    this.upper.position.y = this.model.sockets.upperY;
+    this.body.scale.setScalar(BODY_SCALE);
+    this.body.add(this.lower, this.upper);
+    this.root.add(this.body);
     // Ring on the ground in the player's colour, so you never lose a robot in a crowd.
-    const ring = new THREE.Mesh(geo('ring', () => new THREE.RingGeometry(0.74, 0.9, 28)), this.ringMaterial);
+    const ring = new THREE.Mesh(geo('ring', () => new THREE.RingGeometry(0.88, 1.08, 28)), this.ringMaterial);
     this.ringMaterial.color.set(color).multiplyScalar(1.3);
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.03;
     this.root.add(ring);
+    this.setLoadout(loadout, false);
+  }
+
+  private specs(l: Loadout): Map<string, PartSpec> {
+    const s = this.model.sockets;
+    const c = l.chassis;
+    const out = new Map<string, PartSpec>();
+    out.set('torso', { key: `torso:${c}`, geometry: this.model.torso, parent: 'upper', at: [0, 0, 0] });
+    out.set('legL', { key: `leg:${c}`, geometry: this.model.leg, parent: 'lower', at: [s.hip.x, s.hip.y, 0] });
+    out.set('legR', { key: `leg:${c}`, geometry: this.model.leg, parent: 'lower', at: [-s.hip.x, s.hip.y, 0] });
+    out.set('offArm', { key: 'offArm', geometry: OFF_ARM, parent: 'upper', at: s.offArm });
+    out.set('weapon', {
+      key: `weapon:${l.weapon}`, geometry: WEAPON_MODELS[l.weapon], parent: 'upper', at: s.weapon,
+      level: l.weaponLevel, trim: { at: [0, -0.14, 0.3], flat: false },
+    });
+    l.modules.forEach((m, i) => {
+      if (!m) return;
+      out.set(i ? 'modB' : 'modA', {
+        key: `module:${m.id}`, geometry: MODULE_MODELS[m.id], parent: 'upper', at: i ? s.moduleB : s.moduleA,
+        level: m.level, trim: { at: [0, 0.04, 0], flat: true },
+      });
+    });
+    out.set('core', { key: 'gear', geometry: GEAR, parent: 'upper', at: s.gear });
+    // Passive cogs hang around the belt, starting at the sides.
+    const cogs = cogCount(l);
+    for (let i = 0; i < Math.min(cogs, MAX_BELT_COGS); i++) {
+      const a = [0.9, -0.9, 1.6, -1.6, 2.4, -2.4][i];
+      out.set(`cog${i}`, {
+        key: 'belt', geometry: BELT_COG, parent: 'upper', turn: a,
+        at: [Math.sin(a) * s.belt.r, s.belt.y, Math.cos(a) * s.belt.r],
+        // A full belt still shows every new cog arriving.
+        level: i === MAX_BELT_COGS - 1 ? 1 + (cogs - MAX_BELT_COGS) * 0.01 : 1,
+      });
+    }
+    return out;
+  }
+
+  /** Fits the difference between what it wears and `l`. New parts fly in when `animated`. */
+  setLoadout(l: Loadout, animated: boolean): void {
+    const wanted = this.specs(l);
+    for (const [slot, part] of this.parts) {
+      const spec = wanted.get(slot);
+      if (spec && this.keyOf(spec) === part.key) continue;
+      if (animated) this.hooks.eject(part.mesh.getWorldPosition(new THREE.Vector3()));
+      part.mesh.removeFromParent();
+      this.parts.delete(slot);
+    }
+    let delay = 0;
+    for (const [slot, spec] of wanted) {
+      if (this.parts.has(slot)) continue;
+      const part = this.fit(spec);
+      this.parts.set(slot, part);
+      if (animated) {
+        this.launch(part, delay);
+        delay += 0.12;
+      }
+    }
+  }
+
+  /** Builds the whole robot out of thin air, piece by piece, onto its bare torso. */
+  assemble(): void {
+    let delay = 0;
+    for (const [slot, part] of this.parts) {
+      if (slot === 'torso') continue;
+      this.launch(part, delay);
+      delay += 0.09;
+    }
+  }
+
+  private keyOf(s: PartSpec): string {
+    return `${s.key}:${s.level ?? 1}`;
+  }
+
+  private fit(s: PartSpec): FittedPart {
+    const mesh = this.mesh(geo(s.key, s.geometry), s.parent === 'upper' ? this.upper : this.lower);
+    const level = Math.floor(s.level ?? 1);
+    const scale = 1 + 0.13 * (level - 1);
+    mesh.position.set(...s.at);
+    mesh.rotation.y = s.turn ?? 0;
+    mesh.scale.setScalar(scale);
+    if (s.trim && level > 1) {
+      const trim = this.mesh(geo(`trim:${level}`, TRIM(level)), mesh);
+      trim.position.set(...s.trim.at);
+      if (s.trim.flat) trim.rotation.x = Math.PI / 2;
+    }
+    return { key: this.keyOf(s), mesh, home: new THREE.Vector3(...s.at), turn: s.turn ?? 0, scale, flight: null };
+  }
+
+  private launch(part: FittedPart, delay: number): void {
+    const side = part.home.x > 0.05 ? 1 : part.home.x < -0.05 ? -1 : Math.random() < 0.5 ? 1 : -1;
+    part.flight = {
+      t: -delay,
+      from: new THREE.Vector3(side * (1.2 + Math.random() * 0.5), 0.5 + Math.random() * 0.6, 0.7 + Math.random() * 0.5).add(part.home),
+      spin: new THREE.Vector3(3 + Math.random() * 3, 4 + Math.random() * 4, 2),
+    };
+    part.mesh.visible = false;
   }
 
   private mesh(g: THREE.BufferGeometry, parent: THREE.Object3D): THREE.Mesh {
@@ -282,7 +403,63 @@ export class RobotModel {
   }
 
   flash(): void {
-    this.look.flash.value = 1;
+    this.look.flash.value = 0.55;
+    this.jolt = Math.max(this.jolt, 0.5);
+  }
+
+  /** Drops in from above at the start of a fight. */
+  dropIn(): void {
+    this.drop = 0.5;
+  }
+
+  /** Parts drift, shudder, then slam home once the magnets have hold of them. */
+  private fly(dt: number): void {
+    this.arcTimer -= dt;
+    const spark = this.arcTimer <= 0;
+    if (spark) this.arcTimer = 0.035;
+    const socket = new THREE.Vector3();
+    const at = new THREE.Vector3();
+    let pullX = 0;
+    for (const p of this.parts.values()) {
+      const f = p.flight;
+      if (!f) continue;
+      f.t += dt;
+      if (f.t < 0) continue;
+      p.mesh.visible = true;
+      const pull = Math.max(0, Math.min(1, (f.t - HOVER) / (FLIGHT - HOVER))) ** 3;
+      const free = 1 - pull;
+      const shudder = Math.min(1, f.t / HOVER) * 0.05 * free;
+      p.mesh.position.lerpVectors(f.from, p.home, pull);
+      p.mesh.position.x += (Math.random() - 0.5) * shudder;
+      p.mesh.position.y += Math.sin(pull * Math.PI) * 0.35 + (Math.random() - 0.5) * shudder + Math.sin(f.t * 9) * 0.05 * free;
+      p.mesh.rotation.set(f.spin.x * f.t * free, p.turn + f.spin.y * f.t * free, f.spin.z * f.t * free);
+      p.mesh.scale.setScalar(p.scale * Math.min(1, f.t / 0.14) * (1 + 0.25 * free));
+      pullX += Math.sign(p.home.x) * free;
+      if (f.t >= FLIGHT) {
+        p.flight = null;
+        p.mesh.position.copy(p.home);
+        p.mesh.rotation.set(0, p.turn, 0);
+        p.mesh.scale.setScalar(p.scale);
+        this.look.flash.value = 0.75;
+        this.jolt = 1;
+        this.crackle = CRACKLE;
+        this.hooks.snap(p.mesh.getWorldPosition(at));
+      } else if (spark) {
+        p.mesh.getWorldPosition(at);
+        p.mesh.parent!.localToWorld(socket.copy(p.home));
+        this.hooks.arc(socket, at, 0.35 + pull);
+        if (Math.random() < 0.4 + pull) this.hooks.arc(this.upper.getWorldPosition(socket), at, 0.3 + pull * 0.7);
+      }
+    }
+    // Leftover charge crawls between parts after a snap.
+    this.crackle = Math.max(0, this.crackle - dt);
+    if (this.crackle > 0 && spark) {
+      const all = [...this.parts.values()].filter((p) => !p.flight);
+      const a = all[Math.floor(Math.random() * all.length)];
+      const b = all[Math.floor(Math.random() * all.length)];
+      if (a && b && a !== b) this.hooks.arc(a.mesh.getWorldPosition(at), b.mesh.getWorldPosition(socket), this.crackle);
+    }
+    this.upper.rotation.z += (Math.max(-1, Math.min(1, pullX)) * -0.12 - this.upper.rotation.z) * (1 - Math.exp(-9 * dt));
   }
 
   /** `aim` and movement are in sim space (x right, y down the screen). */
@@ -300,24 +477,58 @@ export class RobotModel {
       }
       diff = Math.atan2(Math.sin(face - this.lower.rotation.y), Math.cos(face - this.lower.rotation.y));
       this.lower.rotation.y += diff * (1 - Math.exp(-14 * dt));
-      this.walk += dt * speed * 2.1 * dir;
+      this.walk += dt * speed * 1.8 * dir;
     }
     const stride = Math.min(1, speed / 4);
-    const swing = Math.sin(this.walk) * 0.65 * stride;
-    this.legs[0].rotation.x = swing;
-    this.legs[1].rotation.x = -swing;
-    const bob = Math.abs(Math.cos(this.walk)) * 0.07 * stride + Math.sin(time * 2.4) * 0.012;
-    this.upper.position.y = this.sockets.upperY + bob;
-    this.upper.rotation.x = 0;
+    const swing = Math.sin(this.walk) * 0.75 * stride;
+    this.legs(swing);
+    const bob = Math.abs(Math.cos(this.walk)) * 0.09 * stride + Math.sin(time * 2.4) * 0.015;
+    this.jolt = Math.max(0, this.jolt - dt * 5);
+    this.upper.position.y = this.model.sockets.upperY + bob - this.jolt * 0.09;
+
+    // The whole body tips into its movement, further in a dash.
+    const lean = 1 - Math.exp(-11 * dt);
+    this.leanX += (Math.min(0.5, Math.abs(vy) * 0.032) * Math.sign(vy) - this.leanX) * lean;
+    this.leanZ += (Math.min(0.5, Math.abs(vx) * 0.032) * -Math.sign(vx) - this.leanZ) * lean;
+    this.body.rotation.set(this.leanX, 0, this.leanZ);
 
     this.recoil = Math.max(0, this.recoil - dt * 6);
-    this.weapon.position.z = this.weaponZ - this.recoil * 0.22;
-    this.weapon.rotation.x = -this.recoil * 0.25;
-    this.gears.forEach((g, i) => (g.rotation.z += dt * (1.2 + speed * 0.5) * (i % 2 ? -1 : 1)));
-    this.look.flash.value = Math.max(0, this.look.flash.value - dt * 7);
+    this.body.position.set(-Math.cos(aim) * this.recoil * 0.16, 0, -Math.sin(aim) * this.recoil * 0.16);
+    this.upper.rotation.x = -this.recoil * 0.12;
+    const weapon = this.parts.get('weapon');
+    if (weapon && !weapon.flight) {
+      weapon.mesh.position.z = weapon.home.z - this.recoil * 0.26;
+      weapon.mesh.rotation.x = -this.recoil * 0.3;
+    }
 
+    if (this.drop > 0) {
+      this.drop = Math.max(0, this.drop - dt);
+      this.body.position.y = (this.drop / 0.5) ** 2 * 10;
+      if (this.drop === 0) {
+        this.squash = 1;
+        this.hooks.land();
+      }
+    }
+    this.squash = Math.max(0, this.squash - dt * 4.5);
+    const dash = Math.max(0, Math.min(1, (speed - 9) / 6));
+    const flat = this.squash * 0.25 + dash * 0.1;
+    this.body.scale.set(BODY_SCALE * (1 + flat * 0.6), BODY_SCALE * (1 - flat), BODY_SCALE * (1 + flat * 0.6));
+
+    let i = 0;
+    for (const [slot, p] of this.parts) {
+      if ((slot === 'core' || slot.startsWith('cog')) && !p.flight) p.mesh.rotation.z += dt * (1.2 + speed * 0.5) * (i++ % 2 ? -1 : 1);
+    }
+    this.look.flash.value = Math.max(0, this.look.flash.value - dt * 7);
     this.root.updateMatrixWorld();
-    this.chimney.set(...this.sockets.chimney).applyMatrix4(this.upper.matrixWorld);
+    this.fly(dt);
+    this.chimney.set(...this.model.sockets.chimney).applyMatrix4(this.upper.matrixWorld);
+  }
+
+  private legs(swing: number): void {
+    const left = this.parts.get('legL');
+    const right = this.parts.get('legR');
+    if (left && !left.flight) left.mesh.rotation.x = swing;
+    if (right && !right.flight) right.mesh.rotation.x = -swing;
   }
 
   /** Leaves shared part geometry alone; only this robot's material is freed. */
@@ -325,5 +536,29 @@ export class RobotModel {
     this.root.removeFromParent();
     this.look.material.dispose();
     this.ringMaterial.dispose();
+  }
+}
+
+/** The module's own model, set down on the floor as a working gun. */
+export class TurretModel {
+  readonly root = new THREE.Group();
+  private readonly look: PartMaterial;
+
+  constructor(color: number, slot: number) {
+    this.look = makePartMaterial({ teamColor: color, slot });
+    const gun = new THREE.Mesh(geo('module:turret', MODULE_MODELS.turret), this.look.material);
+    gun.scale.setScalar(2);
+    gun.position.y = 0.3;
+    gun.castShadow = true;
+    const stand = new THREE.Mesh(
+      geo('turretStand', () => new PartBuilder().cyl(0.2, 0.42, 0.3, 0, 0.15, 0, M.iron, {}, 6).ring(0.4, 0.05, 0, 0.08, 0, M.team, { rx: Math.PI / 2, team: true }).build()),
+      this.look.material,
+    );
+    this.root.add(gun, stand);
+  }
+
+  dispose(): void {
+    this.root.removeFromParent();
+    this.look.material.dispose();
   }
 }
