@@ -1,0 +1,191 @@
+import type { InputCmd } from '../../shared/sim/types';
+
+export interface StickView {
+  x: number;
+  y: number;
+  radius: number;
+  knobX: number;
+  knobY: number;
+  active: boolean;
+}
+
+export interface AimAssist {
+  /** Angle from the player to a point on screen. */
+  screenAngle(sx: number, sy: number): number;
+  /** Angle to the best target for a quick tap, or null when nothing is in range. */
+  autoAim(): number | null;
+}
+
+const STICK_RADIUS = 58;
+const KNOB_DEADZONE = 0.22;
+const DASH_RADIUS = 38;
+
+interface TouchStick {
+  pointer: number | null;
+  baseX: number;
+  baseY: number;
+  dx: number;
+  dy: number;
+  /** Became a drag rather than a tap. */
+  dragged: boolean;
+}
+
+const newStick = (): TouchStick => ({ pointer: null, baseX: 0, baseY: 0, dx: 0, dy: 0, dragged: false });
+
+/** Keyboard + mouse, or twin touch sticks, turned into one input command per tick. */
+export class Input {
+  touchMode = window.matchMedia('(pointer: coarse)').matches;
+  mouseX = window.innerWidth / 2;
+  mouseY = window.innerHeight / 2;
+  enabled = false;
+  private readonly keys = new Set<string>();
+  private mouseDown = false;
+  private readonly move = newStick();
+  private readonly attack = newStick();
+  private fireQueued = false;
+  private dashQueued = false;
+  private aim = 0;
+  private seq = 0;
+
+  constructor(surface: HTMLElement, private readonly assist: AimAssist) {
+    window.addEventListener('keydown', (e) => {
+      if (!this.enabled) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (!e.repeat) this.dashQueued = true;
+      }
+      this.keys.add(e.code);
+    });
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', () => this.reset());
+    surface.addEventListener('contextmenu', (e) => e.preventDefault());
+    surface.addEventListener('pointerdown', (e) => this.onDown(e));
+    window.addEventListener('pointermove', (e) => this.onMove(e));
+    window.addEventListener('pointerup', (e) => this.onUp(e, false));
+    window.addEventListener('pointercancel', (e) => this.onUp(e, true));
+  }
+
+  reset(): void {
+    this.keys.clear();
+    this.mouseDown = this.fireQueued = this.dashQueued = false;
+    Object.assign(this.move, newStick());
+    Object.assign(this.attack, newStick());
+  }
+
+  private attackHome(): { x: number; y: number } {
+    return { x: window.innerWidth - 120, y: window.innerHeight - 115 };
+  }
+
+  dashButton(): { x: number; y: number; radius: number } {
+    const upright = window.innerWidth < window.innerHeight;
+    return upright
+      ? { x: window.innerWidth - 70, y: window.innerHeight - 232, radius: DASH_RADIUS }
+      : { x: window.innerWidth - 238, y: window.innerHeight - 70, radius: DASH_RADIUS };
+  }
+
+  moveStick(): StickView {
+    const home = { x: 120, y: window.innerHeight - 115 };
+    return this.view(this.move, home);
+  }
+
+  attackStick(): StickView {
+    return this.view(this.attack, this.attackHome());
+  }
+
+  private view(s: TouchStick, home: { x: number; y: number }): StickView {
+    const active = s.pointer !== null;
+    const x = active ? s.baseX : home.x;
+    const y = active ? s.baseY : home.y;
+    return { x, y, radius: STICK_RADIUS, knobX: x + s.dx * STICK_RADIUS, knobY: y + s.dy * STICK_RADIUS, active };
+  }
+
+  /** Set while a touch player is holding an aim, so the shot's cone can be drawn. */
+  aimingAngle(): number | null {
+    const s = this.attack;
+    if (s.pointer === null || Math.hypot(s.dx, s.dy) < KNOB_DEADZONE) return null;
+    return Math.atan2(s.dy, s.dx);
+  }
+
+  private onDown(e: PointerEvent): void {
+    if (e.pointerType === 'mouse') {
+      this.touchMode = false;
+      this.mouseX = e.clientX;
+      this.mouseY = e.clientY;
+      if (e.button === 0 && this.enabled) this.mouseDown = true;
+      return;
+    }
+    this.touchMode = true;
+    if (!this.enabled) return;
+    const dash = this.dashButton();
+    if (Math.hypot(e.clientX - dash.x, e.clientY - dash.y) < dash.radius + 10) {
+      this.dashQueued = true;
+      return;
+    }
+    const stick = e.clientX < window.innerWidth / 2 ? this.move : this.attack;
+    if (stick.pointer !== null) return;
+    Object.assign(stick, newStick(), { pointer: e.pointerId, baseX: e.clientX, baseY: e.clientY });
+  }
+
+  private onMove(e: PointerEvent): void {
+    if (e.pointerType === 'mouse') {
+      this.mouseX = e.clientX;
+      this.mouseY = e.clientY;
+      return;
+    }
+    for (const s of [this.move, this.attack]) {
+      if (s.pointer !== e.pointerId) continue;
+      const dx = (e.clientX - s.baseX) / STICK_RADIUS;
+      const dy = (e.clientY - s.baseY) / STICK_RADIUS;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      s.dx = dx / len;
+      s.dy = dy / len;
+      if (Math.hypot(s.dx, s.dy) >= KNOB_DEADZONE) s.dragged = true;
+    }
+  }
+
+  private onUp(e: PointerEvent, cancelled: boolean): void {
+    if (e.pointerType === 'mouse') {
+      if (e.button === 0) this.mouseDown = false;
+      return;
+    }
+    if (this.attack.pointer === e.pointerId) {
+      const s = this.attack;
+      const held = Math.hypot(s.dx, s.dy) >= KNOB_DEADZONE;
+      if (!cancelled && held) {
+        this.aim = Math.atan2(s.dy, s.dx);
+        this.fireQueued = true;
+      } else if (!cancelled && !s.dragged) {
+        this.aim = this.assist.autoAim() ?? this.aim;
+        this.fireQueued = true;
+      }
+      // Dragging back to the middle before letting go cancels the shot.
+      Object.assign(s, newStick());
+    }
+    if (this.move.pointer === e.pointerId) Object.assign(this.move, newStick());
+  }
+
+  /** Reads the controls for one simulation tick and clears one-shot presses. */
+  sample(): InputCmd {
+    const k = (a: string, b: string) => (this.keys.has(a) || this.keys.has(b) ? 1 : 0);
+    let moveX = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft');
+    let moveY = k('KeyS', 'ArrowDown') - k('KeyW', 'ArrowUp');
+    if (this.move.pointer !== null && Math.hypot(this.move.dx, this.move.dy) > KNOB_DEADZONE) {
+      moveX = this.move.dx;
+      moveY = this.move.dy;
+    }
+    const firing = this.fireQueued;
+    if (this.touchMode) {
+      const aiming = this.aimingAngle();
+      // Face where you walk unless you are aiming or the queued shot needs its angle.
+      if (!firing && aiming !== null) this.aim = aiming;
+      else if (!firing && this.attack.pointer === null && (moveX || moveY)) this.aim = Math.atan2(moveY, moveX);
+    } else {
+      this.aim = this.assist.screenAngle(this.mouseX, this.mouseY);
+    }
+    const cmd: InputCmd = {
+      seq: ++this.seq, moveX, moveY, aim: this.aim, fire: firing || this.mouseDown, dash: this.dashQueued,
+    };
+    this.fireQueued = this.dashQueued = false;
+    return cmd;
+  }
+}
