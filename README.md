@@ -2,7 +2,7 @@
 
 Browser game for up to 8 friends: fight bot waves in your own arena, bolt new parts onto a magic-tech robot, then turn it on each other. Works on phones (landscape) and PC.
 
-**Status:** online matches work from lobby to rematch. Not deployed yet. One arena map plus the hub, six weapons, nine abilities, twelve cogs, a boss every 10th wave.
+**Status:** online matches work from lobby to rematch. One arena map plus the hub, six weapons, nine abilities, twelve cogs, a boss every 10th wave.
 
 ## Rules
 
