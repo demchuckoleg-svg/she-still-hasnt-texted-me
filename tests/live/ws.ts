@@ -92,7 +92,7 @@ class Player {
     const id = Fight.idOf(b);
     if (this.fight?.arenaId !== id) {
       const me = this.match!.players.find((p) => p.slot === this.slot)!;
-      this.fight = new Fight(b, computeStats(me.loadout));
+      this.fight = new Fight(b, computeStats(me.loadout, this.match!.wave));
       this.fights.add(id);
     }
     this.fight.receive(b, performance.now());

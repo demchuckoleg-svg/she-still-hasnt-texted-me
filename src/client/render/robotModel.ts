@@ -414,13 +414,12 @@ function geo(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometr
   return g;
 }
 
-/** Band around a levelled part: gold at level 2, glowing at level 3. */
-const TRIM = (level: number) => () => {
-  const b = new PartBuilder().ring(0.24, 0.045, 0, 0, 0, M.gold);
-  if (level >= 5) b.ring(0.36, 0.05, 0, 0, 0, M.ember, { glow: 1 });
-  if (level >= 3) b.ring(0.3, 0.04, 0, 0, 0.05, M.cyan, { glow: 1 }).ring(0.3, 0.03, 0, 0, -0.06, M.violet, { glow: 1 });
-  return b.build();
-};
+/** One band around a levelled part. Its colour climbs with the level: gold, cyan, violet, then burning. */
+const TRIMS = [M.gold, M.cyan, M.violet, M.ember];
+const trimTier = (level: number) => (level >= 10 ? 3 : level >= 6 ? 2 : level >= 3 ? 1 : 0);
+const TRIM = (tier: number) => () => new PartBuilder().ring(0.24, 0.045, 0, 0, 0, TRIMS[tier], { glow: tier ? 1 : 0 }).build();
+/** Parts stop growing here, however high their level. */
+const BIGGEST = 5;
 
 const BODY_SCALE = 1.2;
 const MAX_BELT_COGS = 6;
@@ -532,7 +531,7 @@ export class RobotModel {
   }
 
   /** Fits the difference between what it wears and `l`. New parts fly in when `animated`. */
-  setLoadout(l: Loadout, animated: boolean): void {
+  setLoadout(l: Loadout, animated: boolean, wait = 0): void {
     const wanted = this.specs(l);
     for (const [slot, part] of this.parts) {
       const spec = wanted.get(slot);
@@ -541,7 +540,7 @@ export class RobotModel {
       part.mesh.removeFromParent();
       this.parts.delete(slot);
     }
-    let delay = 0;
+    let delay = wait;
     for (const [slot, spec] of wanted) {
       if (this.parts.has(slot)) continue;
       const part = this.fit(spec);
@@ -570,12 +569,12 @@ export class RobotModel {
   private fit(s: PartSpec): FittedPart {
     const mesh = this.mesh(geo(s.key, s.geometry), s.parent === 'upper' ? this.upper : this.lower);
     const level = Math.floor(s.level ?? 1);
-    const scale = 1 + 0.09 * (level - 1);
+    const scale = 1 + 0.09 * (Math.min(level, BIGGEST) - 1);
     mesh.position.set(...s.at);
     mesh.rotation.y = s.turn ?? 0;
     mesh.scale.setScalar(scale);
     if (s.trim && level > 1) {
-      const trim = this.mesh(geo(`trim:${level}`, TRIM(level)), mesh);
+      const trim = this.mesh(geo(`trim:${trimTier(level)}`, TRIM(trimTier(level))), mesh);
       trim.position.set(...s.trim.at);
       if (s.trim.flat) trim.rotation.x = Math.PI / 2;
     }

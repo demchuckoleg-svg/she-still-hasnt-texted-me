@@ -1,6 +1,6 @@
 import { BOMB_RADIUS, BOTS, BULWARK_ARC, BULWARK_LEAK, isBoss, SPAWN_TIME, SPLIT_INTO, type BotKind } from '../data/bots';
 import type { ArenaMap } from '../data/maps';
-import type { ModuleStats, Stats } from '../data/parts';
+import { WEAPONS, type ModuleStats, type Stats } from '../data/parts';
 import { separateBots, stepBot } from './botAI';
 import { FlowField } from './flowField';
 import { angleDelta, hasLineOfSight, insideBlock, segmentDistSq } from './geometry';
@@ -192,7 +192,8 @@ export class Arena {
     weaponShots(s, r.x, r.y, r.aim).forEach((p, pellet) => {
       if (pellet === 0) this.events.push({ type: 'shot', ownerId: r.id, x: p.x, y: p.y, angle: r.aim, kind: p.kind });
       this.launch(p.kind, r.id, r.team, p.x, p.y, p.vx, p.vy, s.shotRadius, damage, s.range, {
-        chains: s.chains, bounces: s.bounces, pierce: s.pierce, blast: s.blast, knock: s.knock, pvp: s.pvp,
+        // Sparks from ordinary shots come from every third pellet, or a spray would fill the screen.
+        chains: WEAPONS[s.weapon].chains || pellet % 3 === 0 ? s.chains : 0, bounces: s.bounces, pierce: s.pierce, blast: s.blast, knock: s.knock, pvp: s.pvp,
         burn: s.burn, slow: s.slow, returns: s.returns ? s.range + 1 : 0, shot: seq & 0xffff, pellet,
       });
     });
@@ -229,7 +230,7 @@ export class Arena {
 
   private useModule(r: Robot, m: ModuleStats, seq: number): void {
     const ring = (n: number, range: number) => Array.from({ length: n }, (_, i) => ({ turn: (i / n) * Math.PI * 2, range }));
-    const { fuse } = r.stats;
+    const { fuse, split, ricochet, heat, chill } = r.stats;
     switch (m.id) {
       case 'dash':
         break;
@@ -246,20 +247,20 @@ export class Arena {
         break;
       }
       case 'nova':
-        this.volley(r, 'slug', ring(16, 6.5), 15, 0.16, m.power, seq, {});
+        this.volley(r, 'slug', ring(16 + split * 4, 6.5 + ricochet * 3), 15, 0.16, m.power, seq, { bounces: ricochet });
         break;
       case 'blades':
-        this.volley(r, 'disc', ring(6, 4.6), 12, 0.36, m.power, seq, { pierce: true, returns: 5.4 });
+        this.volley(r, 'disc', ring(6 + split * 2, 4.6), 12, 0.36, m.power, seq, { pierce: true, returns: 5.4, bounces: ricochet });
         break;
       case 'barrage':
-        this.volley(r, 'mortar', [2.6, 4.3, 6, 7.7, 9.4].map((range) => ({ turn: 0, range })), 13, 0.26, m.power, seq, { blast: 1.6 * fuse });
+        this.volley(r, 'mortar', Array.from({ length: 5 + split }, (_, i) => ({ turn: 0, range: 2.6 + i * 1.7 })), 13, 0.26, m.power, seq, { blast: 1.6 * fuse });
         break;
       case 'flare':
-        this.volley(r, 'shell', [{ turn: 0, range: 9 }], 13, 0.34, m.power, seq, { blast: 2.4 * fuse, burn: 1 });
+        this.volley(r, 'shell', [{ turn: 0, range: 9 }], 13, 0.34, m.power, seq, { blast: 2.4 * fuse, burn: 1 + heat });
         break;
       case 'cryo':
         this.events.push({ type: 'wave', ownerId: r.id, x: r.x, y: r.y, radius: CRYO_RADIUS });
-        for (const t of this.enemiesNear(r, CRYO_RADIUS)) if (t.hurt(m.power, Math.atan2(t.e.y - r.y, t.e.x - r.x))) this.afflict(t.e, 0, 2.5, r);
+        for (const t of this.enemiesNear(r, CRYO_RADIUS)) if (t.hurt(m.power, Math.atan2(t.e.y - r.y, t.e.x - r.x))) this.afflict(t.e, 0, 2.5 + chill, r);
         break;
       case 'drain':
         for (const t of this.enemiesNear(r, DRAIN_RANGE).slice(0, 3)) {
@@ -305,8 +306,8 @@ export class Arena {
         break;
       }
       case 'rockets':
-        for (let i = 0; i < 5; i++) {
-          const a = r.aim + (i - 2) * 0.42;
+        for (let i = 0; i < 5 + split * 2; i++) {
+          const a = r.aim + (i - 2 - split) * 0.42;
           const x = r.x + Math.cos(a) * 0.8;
           const y = r.y + Math.sin(a) * 0.8;
           this.events.push({ type: 'shot', ownerId: r.id, x, y, angle: a, kind: 'rocket' });
@@ -706,10 +707,11 @@ export class Arena {
     const struck = new Set([from.id]);
     let at = from;
     let damage = p.damage;
+    const reach = CHAIN_RANGE * (source?.stats.chainReach ?? 1);
     for (let i = 0; i < p.chains; i++) {
       damage *= 0.7;
       let next: { e: Hittable; hit: (a: number) => void } | null = null;
-      let bestD = CHAIN_RANGE;
+      let bestD = reach;
       const consider = (e: Hittable, hit: (a: number) => void) => {
         const d = Math.hypot(e.x - at.x, e.y - at.y);
         if (struck.has(e.id) || d >= bestD) return;

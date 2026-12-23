@@ -74,8 +74,11 @@ export class World {
   /** Stalls with nothing to sell right now, and how many stand on the gate. */
   closed: ReadonlySet<StationKind> = new Set();
   readyCount = 0;
+  /** Showing your robot off up close while it puts on a new part. */
+  closeUp = false;
   /** Corner boxes that hub signs must stay clear of. */
   boxes: readonly DOMRect[] = [];
+  private ownSlot = -1;
   /** Latest drawn fight, for aiming. */
   private view: FightView | null = null;
 
@@ -171,7 +174,8 @@ export class World {
       this.actors.set(p.slot, a);
       if (animated) model.assemble();
     } else if (a.loadoutKey !== key) {
-      a.model.setLoadout(p.loadout, animated);
+      // Your own part waits for the camera to arrive.
+      a.model.setLoadout(p.loadout, animated, this.closeUp && p.slot === this.ownSlot ? 0.35 : 0);
       a.loadoutKey = key;
     }
     a.usedAt = this.frame;
@@ -279,6 +283,8 @@ export class World {
     this.follow(dt, v, input, fresh);
 
     const slotOf = new Map<number, number>();
+    const me = v.robots.get(v.selfId);
+    this.ownSlot = me?.slot ?? -1;
     for (const [id, r] of v.robots) {
       slotOf.set(id, r.slot);
       const pilot = pilots.find((p) => p.slot === r.slot);
@@ -286,9 +292,10 @@ export class World {
       const a = this.actor(pilot, Boolean(fight.map.stations));
       if (fresh && v.frozen) a.model.dropIn();
       const alive = !!(r.flags & RobotFlag.ALIVE);
-      a.model.root.visible = alive;
+      // Nobody stands in front of the camera during a close-up.
+      a.model.root.visible = alive && !(this.closeUp && me && id !== v.selfId && Math.hypot(r.x - me.x, r.y - me.y) < 3);
       a.model.root.position.set(r.x, 0, r.y);
-      const aim = id === v.selfId && !input.touchMode && v.self ? this.screenAngle(input.mouseX, input.mouseY) : r.aim;
+      const aim = this.closeUp && id === v.selfId ? Math.PI / 2 + Math.sin(this.time * 1.4) * 0.5 : id === v.selfId && !input.touchMode && v.self ? this.screenAngle(input.mouseX, input.mouseY) : r.aim;
       a.model.animate(dt, this.time, aim, r.vx, r.vy);
       a.bubble.visible = r.shield > 0;
       if (!alive) continue;
@@ -297,7 +304,7 @@ export class World {
       if (r.flags & RobotFlag.BOOSTED && Math.random() < 0.6) this.fx.arc(new THREE.Vector3(r.x, 0.3, r.y), new THREE.Vector3(r.x + Math.random() - 0.5, 2.2, r.y + Math.random() - 0.5), 0.5, 0xff9a3a);
       if (Math.hypot(r.vx, r.vy) > 11 && Math.random() < 0.7) this.fx.puff(r.x, 0.35, r.y, 0.26, PLAYER_COLORS[r.slot % 8], 0.4, 0.4);
     }
-    this.signs(fight, pilots);
+    if (!this.closeUp) this.signs(fight, pilots);
     this.drawBots(dt, v);
     this.drawTurrets(v);
     this.handleEvents(fight, v, slotOf);
@@ -313,7 +320,7 @@ export class World {
     this.fx.drawShots(shots);
     this.steam.update(v.steam, this.time, (x, z) => this.fx.puff(x, 0.2, z, 0.45, 0xd9b3a6, 1, 0.4));
     this.endFrame(dt);
-    this.drawHud(dt, fight, v, pilots, input);
+    if (!this.closeUp) this.drawHud(dt, fight, v, pilots, input);
   }
 
   private follow(dt: number, v: FightView, input: Input, snap: boolean): void {
@@ -339,6 +346,16 @@ export class World {
         const deep = (Math.max(...ys) - Math.min(...ys) + 7) * 0.81;
         height = Math.min(18, Math.max(base, wide, deep));
       }
+    }
+    if (this.closeUp && v.self) {
+      const zoom = 1 - Math.exp(-9 * dt);
+      this.camX += (v.self.x - this.camX) * zoom;
+      this.camY += (v.self.y - this.camY) * zoom;
+      this.camH += (Math.max(4.4, 3.4 / this.pipe.aspect) - this.camH) * zoom;
+      this.pipe.viewHeight = this.camH;
+      const s = this.shake * this.shake * 0.4;
+      this.pipe.lookAt(this.camX + (Math.random() - 0.5) * s, 0.85, this.camY + (Math.random() - 0.5) * s);
+      return;
     }
     const k = snap ? 1 : 1 - Math.exp(-6 * dt);
     this.camX += (x - this.camX) * k;

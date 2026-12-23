@@ -2,7 +2,7 @@
 
 Browser game for up to 8 friends: fight bot waves in your own arena, bolt new parts onto a magic-tech robot, then turn it on each other. Works on phones (landscape) and PC.
 
-**Status:** online matches work from lobby to rematch. One arena map plus the hub, 12 weapons, 19 abilities, 28 pieces of gear, 10 kinds of enemy, 8 wave themes and two bosses.
+**Status:** online matches work from lobby to rematch. One arena map plus the hub, 12 weapons, 19 abilities, 30 pieces of gear, 10 kinds of enemy, 8 wave themes and two bosses.
 
 ## Rules
 
@@ -11,6 +11,10 @@ Browser game for up to 8 friends: fight bot waves in your own arena, bolt new pa
 - **Between fights** everyone meets in the hub: pick a part, then walk to the stalls. The yellow one sells extra parts (each dearer than the last), the green one upgrades what you wear and sells a life, the purple one takes bets. When everyone stands on the gate, the next round starts early.
 - **Abilities:** two at most, and Dash is one of them.
 - **Parts roll their strength**, from Standard to Masterwork. Upgrades from the green stall always add the average amount.
+- **Picking a part:** six choices, or skip for a little scrap. Letting the minute run out never throws away a part you chose.
+- **No top level:** weapons and abilities keep levelling, and the price climbs by half each time. Percentage gear gives less with every copy and has a hard limit (Barbed Hull 30%, Siphon 9%). Robots gain 4% of their base health each wave.
+- **Combos:** Split Barrel adds rockets, blades and bombs; Ricochet suits saws and discs; Arc Rounds makes the Arc Coil jump further. Cards say what they combine with.
+- **The betting stall** shows both fighters' full builds. Tap or hover a part to read it.
 - **Themed waves:** swarms, a few giants, snipers, shields and more. The hub names the next one so you can build for it.
 - **Boss:** one of two leads every 10th wave and gets furious at half health. If it outlasts the timer you lose a life (in free-for-all matches you only miss the bounty).
 - **Alone, or offline:** "Practice against AI" runs a whole room inside the browser tab.

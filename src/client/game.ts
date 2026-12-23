@@ -48,7 +48,7 @@ export class Game {
     this.lastFrame = now;
     const { fight, match } = this.session;
     const fighting = fight !== null && match !== null;
-    const picking = this.screens.picking;
+    const picking = this.screens.busy;
     this.app.classList.toggle('touch', this.input.touchMode);
     this.app.classList.toggle('playing', fighting && fight.stats !== null && !picking);
 
@@ -68,6 +68,7 @@ export class Game {
         this.session.sendInput(fight.predict(this.input.sample()));
       }
       this.world.closed = new Set(match.duel ? [] : ['bookie' as const]);
+      this.world.closeUp = this.screens.showing;
       this.world.boxes = this.screens.cornerBoxes;
       this.world.readyCount = match.players.filter((p) => p.ready).length;
       this.world.drawFight(dt, performance.now(), this.accumulator / DT, fight, this.pilots(), this.input);

@@ -1,5 +1,5 @@
 import {
-  COG_IDS, cogMax, COGS, MAX_LEVEL, MODULE_GAIN, MODULE_IDS, MODULES, TIERS, WEAPON_GAIN, WEAPON_IDS, WEAPONS,
+  CHARGE_EVERY, COG_IDS, cogOpen, COGS, cogValue, comboWith, MODULE_GAIN, MODULE_IDS, MODULES, TIERS, WEAPON_GAIN, WEAPON_IDS, WEAPONS,
   type CogId, type Loadout, type ModuleId, type WeaponId,
 } from '../data/parts';
 import type { Rng } from './rng';
@@ -37,15 +37,23 @@ export interface OfferText {
 }
 
 export function weaponMilestone(level: number): string {
-  return level === 3 ? ', plus a weapon bonus' : level === MAX_LEVEL ? ', plus 1 charge' : '';
+  return level === 3 ? ', plus a weapon bonus' : level % CHARGE_EVERY === 0 ? ', plus 1 charge' : '';
 }
+
+/** The first number in a gear description, which is always its strength. */
+const figure = (text: string) => text.match(/[\d.]+%?/)?.[0] ?? '';
+
+export const OFFERS = 6;
 
 export function offerText(l: Loadout, o: Offer): OfferText {
   const gain = Math.round(offerGain(l, o) * 100);
   if (o.kind === 'cog') {
     const def = COGS[o.id];
     const have = l.cogs[o.id]?.length ?? 0;
-    return { name: def.name, tag: 'Gear', blurb: def.text(def.unit * o.q), detail: have ? `You have ${have}, they add up` : 'New' };
+    const now = cogValue(l, o.id);
+    const then = cogValue(applyOffer(l, o), o.id);
+    const total = def.fixed ? `You have ${have} of ${def.max}` : `Total ${figure(def.text(now))} to ${figure(def.text(then))}, limit ${figure(def.text(def.limit!))}`;
+    return { name: def.name, tag: 'Gear', blurb: def.text(then - now), detail: have ? total : def.fixed ? '' : `Limit ${figure(def.text(def.limit!))}` };
   }
   if (o.kind === 'weapon') {
     const def = WEAPONS[o.id];
@@ -55,7 +63,7 @@ export function offerText(l: Loadout, o: Offer): OfferText {
     const hits = def.pellets > 1 ? `${def.pellets} x ${def.damage}` : String(def.damage);
     return {
       name: def.name, tag: `Replaces ${WEAPONS[l.weapon].name}`, blurb: def.blurb,
-      detail: `${hits} damage, ${def.charges} ${def.charges > 1 ? 'charges' : 'charge'}${gain ? `, +${gain}% quality` : ''}. Keeps your upgrades`,
+      detail: `${hits} damage, ${def.charges} ${def.charges > 1 ? 'charges' : 'charge'}${gain ? `, +${gain}% quality` : ''}`,
     };
   }
   const def = MODULES[o.id];
@@ -63,30 +71,31 @@ export function offerText(l: Loadout, o: Offer): OfferText {
   if (owned) return { name: def.name, tag: 'Ability upgrade', blurb: `+${gain}% stronger, recharges faster`, detail: `Level ${owned.level} to ${o.level}` };
   return {
     name: def.name, tag: o.replaces ? `Replaces ${MODULES[o.replaces].name}` : 'New ability', blurb: def.blurb,
-    detail: `${def.cooldown} s recharge${gain ? `, +${gain}% quality` : ''}${o.replaces ? '. Keeps your upgrades' : ''}`,
+    detail: `${def.cooldown} s recharge${gain ? `, +${gain}% quality` : ''}`,
   };
 }
 
 /**
- * Three different parts this robot can actually use. The first pick always offers a new
+ * Six different parts this robot can actually use. The first pick always offers a new
  * weapon, Dash and one other ability, so everyone gets the chance to take Dash.
  */
 export function rollOffers(l: Loadout, rng: Rng, first: boolean): Offer[] {
   const pool: { o: Unrolled; w: number }[] = [];
   // Each group shares its weight, so adding more parts to the game never crowds out upgrades.
   const add = (weight: number, group: Unrolled[]) => {
-    for (const o of group) pool.push({ o, w: weight / group.length });
+    // Parts that work well with your build turn up more often.
+    for (const o of group) pool.push({ o, w: (weight / group.length) * (comboWith(l, o.id) ? 2.5 : 1) });
   };
   const swaps: Unrolled[] = WEAPON_IDS.filter((id) => id !== l.weapon).map((id) => ({ kind: 'weapon', id, level: l.weaponLevel }));
   add(1.8, swaps);
-  if (l.weaponLevel < MAX_LEVEL) add(3, [{ kind: 'weapon', id: l.weapon, level: l.weaponLevel + 1 }]);
-  for (const m of l.modules) if (m && m.level < MAX_LEVEL) add(2.4, [{ kind: 'module', id: m.id, level: m.level + 1 }]);
+  add(3, [{ kind: 'weapon', id: l.weapon, level: l.weaponLevel + 1 }]);
+  for (const m of l.modules) if (m) add(2.4, [{ kind: 'module', id: m.id, level: m.level + 1 }]);
   // With both slots full, a new ability takes over the weaker one and keeps its level.
   const [a, b] = l.modules;
   const weaker = a && b ? (a.level <= b.level ? a : b) : null;
   const fresh = MODULE_IDS.filter((id) => !l.modules.some((m) => m?.id === id));
   add(weaker ? 2.4 : 7, fresh.map((id): Unrolled => (weaker ? { kind: 'module', id, level: weaker.level, replaces: weaker.id } : { kind: 'module', id, level: 1 })));
-  add(9, COG_IDS.filter((id) => (l.cogs[id]?.length ?? 0) < cogMax(id)).map((id) => ({ kind: 'cog', id, level: (l.cogs[id]?.length ?? 0) + 1 })));
+  add(9, COG_IDS.filter((id) => cogOpen(l, id)).map((id) => ({ kind: 'cog', id, level: (l.cogs[id]?.length ?? 0) + 1 })));
 
   const out: Unrolled[] = [];
   if (first) {
@@ -94,7 +103,7 @@ export function rollOffers(l: Loadout, rng: Rng, first: boolean): Offer[] {
     out.push(rng.pick(swaps), { kind: 'module', id: 'dash', level: 1 }, { kind: 'module', id: rng.pick(others), level: 1 });
   }
   const left = pool.filter((p) => !out.some((o) => o.kind === p.o.kind && o.id === p.o.id));
-  while (out.length < 3 && left.length) {
+  while (out.length < OFFERS && left.length) {
     let roll = rng.next() * left.reduce((n, p) => n + p.w, 0);
     let i = 0;
     while (i < left.length - 1 && (roll -= left[i].w) > 0) i++;
@@ -126,7 +135,7 @@ export const UPGRADE_TARGETS: readonly UpgradeTarget[] = ['weapon', 0, 1];
 
 export function upgradeLevel(l: Loadout, t: UpgradeTarget): number | null {
   const level = t === 'weapon' ? l.weaponLevel : l.modules[t]?.level;
-  return level === undefined || level >= MAX_LEVEL ? null : level;
+  return level ?? null;
 }
 
 /** One level of exactly average strength: dependable, where a picked part is luck. */

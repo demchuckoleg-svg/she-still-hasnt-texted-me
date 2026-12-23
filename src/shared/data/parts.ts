@@ -6,11 +6,14 @@ export type ModuleId =
 export type CogId =
   | 'loader' | 'heavy' | 'plating' | 'grease' | 'siphon' | 'capacitor' | 'pressure' | 'drum' | 'barbs' | 'nanites' | 'rage' | 'scavenger'
   | 'crit' | 'igniter' | 'chiller' | 'splitter' | 'amplifier' | 'opener' | 'finisher' | 'popper' | 'eater' | 'dampers' | 'kickstart'
-  | 'bore' | 'investor' | 'bargain' | 'wind' | 'longfuse';
+  | 'bore' | 'investor' | 'bargain' | 'wind' | 'longfuse' | 'ricochet' | 'arcs';
 
-/** Weapons and abilities. */
-export const MAX_LEVEL = 5;
-export const MAX_COG_LEVEL = 3;
+/** Weapons and abilities have no top level; the price is what stops you. Every fifth weapon level adds a charge. */
+export const CHARGE_EVERY = 5;
+/** Extra health per wave survived, as a share of the chassis. */
+export const HEALTH_PER_WAVE = 0.04;
+/** No ability recharges in less than this share of its normal time. */
+const FASTEST = 0.4;
 /** Average strength one level adds. Picked parts roll around these; the stall sells exactly this much. */
 export const WEAPON_GAIN = 0.22;
 export const MODULE_GAIN = 0.28;
@@ -146,17 +149,19 @@ export interface ModuleDef {
   blurb: string;
   cooldown: number;
   power: number;
+  /** Most that levels can add to its power, for those measured in seconds or distance. */
+  limit?: number;
 }
 
 export const MODULES: Record<ModuleId, ModuleDef> = {
-  dash: { name: 'Dash', blurb: 'Burst of speed. Nothing can hit you during it.', cooldown: 3, power: 1 },
+  dash: { name: 'Dash', blurb: 'Burst of speed. Nothing can hit you during it.', cooldown: 3, power: 1, limit: 0.5 },
   shield: { name: 'Shield', blurb: 'Absorbs damage for 3 seconds.', cooldown: 11, power: 28 },
   turret: { name: 'Turret', blurb: 'Drops a gun that fights for 8 seconds.', cooldown: 14, power: 9 },
   hook: { name: 'Hook', blurb: 'Fires a claw that drags a target to you.', cooldown: 8, power: 26 },
   tesla: { name: 'Shockwave', blurb: 'Blasts and shoves everything around you.', cooldown: 8, power: 46 },
   mine: { name: 'Mine', blurb: 'Hidden charge. Goes off when an enemy steps close.', cooldown: 5, power: 66 },
   rockets: { name: 'Rockets', blurb: 'Five little rockets that chase targets.', cooldown: 11, power: 13 },
-  overclock: { name: 'Overclock', blurb: 'Fire and move faster for a few seconds.', cooldown: 15, power: 2.6 },
+  overclock: { name: 'Overclock', blurb: 'Fire and move faster for a few seconds.', cooldown: 15, power: 2.6, limit: 0.9 },
   repair: { name: 'Repair', blurb: 'Patch up some health right away.', cooldown: 15, power: 28 },
   ram: { name: 'Ram', blurb: 'Charge where you aim and send everything in the way flying.', cooldown: 6, power: 46 },
   nova: { name: 'Rivet Storm', blurb: 'Fires sixteen rivets in every direction.', cooldown: 8, power: 31 },
@@ -167,52 +172,70 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
   blades: { name: 'Blade Ring', blurb: 'Six discs fly out and come back.', cooldown: 8, power: 31 },
   magnet: { name: 'Magnet', blurb: 'Drags everything into one pile in front of you.', cooldown: 7, power: 32 },
   thunder: { name: 'Thunderbolt', blurb: 'One massive hit on the healthiest enemy in reach.', cooldown: 10, power: 72 },
-  refill: { name: 'Speed Loader', blurb: 'Refills your weapon at once, then fires faster for a moment.', cooldown: 17, power: 1 },
+  refill: { name: 'Speed Loader', blurb: 'Refills your weapon at once, then fires faster for a moment.', cooldown: 17, power: 1, limit: 1.5 },
 };
 
 export interface CogDef {
   name: string;
-  /** What an average one adds. */
+  /** What an average one adds before the limit pulls on it. */
   unit: number;
+  /** Copies add up toward this and never pass it: each one is worth less than the last. */
+  limit?: number;
   text: (value: number) => string;
   /** Always the same strength, because half of it would mean nothing. */
   fixed?: boolean;
-  /** Most copies you can wear, if not the usual three. */
+  /** Most copies you can wear. Without it, you may stack until the limit is nearly reached. */
   max?: number;
+  /** Weapons and abilities it does something extra for. */
+  combo?: readonly (WeaponId | ModuleId)[];
 }
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const tenth = (v: number) => String(Math.round(v * 10) / 10);
 
 export const COGS: Record<CogId, CogDef> = {
-  loader: { name: 'Quick Loader', unit: 0.18, text: (v) => `Charges refill ${pct(v)} faster` },
-  heavy: { name: 'Heavy Rounds', unit: 0.12, text: (v) => `+${pct(v)} weapon damage` },
-  plating: { name: 'Plating', unit: 0.15, text: (v) => `+${pct(v)} max health` },
-  grease: { name: 'Grease', unit: 0.07, text: (v) => `+${pct(v)} movement speed` },
-  siphon: { name: 'Siphon', unit: 0.05, text: (v) => `Heal for ${tenth(v * 100)}% of damage dealt` },
-  capacitor: { name: 'Capacitor', unit: 0.17, text: (v) => `Abilities recharge ${pct(v)} faster` },
-  pressure: { name: 'Overpressure', unit: 0.12, text: (v) => `+${pct(v)} shot range and speed` },
-  drum: { name: 'Bigger Drum', unit: 1, fixed: true, text: () => '+1 weapon charge' },
-  barbs: { name: 'Barbed Hull', unit: 0.2, text: (v) => `Whoever hits you takes ${pct(v)} of it back` },
-  nanites: { name: 'Nanites', unit: 1.5, text: (v) => `Repairs ${tenth(v)} health a second` },
-  rage: { name: 'Red Line', unit: 0.22, text: (v) => `+${pct(v)} weapon damage below 40% health` },
-  scavenger: { name: 'Scavenger', unit: 0.25, text: (v) => `+${pct(v)} scrap from waves` },
-  crit: { name: 'Lucky Spring', unit: 0.1, text: (v) => `${pct(v)} chance to hit for double` },
-  igniter: { name: 'Hot Rounds', unit: 0.22, text: (v) => `Weapon hits burn for ${pct(v)} more` },
-  chiller: { name: 'Cold Rounds', unit: 0.6, text: (v) => `Weapon hits slow for ${tenth(v)} s` },
-  splitter: { name: 'Split Barrel', unit: 1, fixed: true, max: 2, text: () => '+1 shot per trigger pull, each a bit weaker' },
-  amplifier: { name: 'Amplifier', unit: 0.16, text: (v) => `Abilities are ${pct(v)} stronger` },
-  opener: { name: 'Can Opener', unit: 0.18, text: (v) => `+${pct(v)} damage to enemies above 70% health` },
-  finisher: { name: 'Scrapper', unit: 0.25, text: (v) => `+${pct(v)} damage to enemies below 35% health` },
-  popper: { name: 'Chain Popper', unit: 15, text: (v) => `Bots you destroy explode for ${Math.round(v)}` },
-  eater: { name: 'Scrap Eater', unit: 2, text: (v) => `Heal ${tenth(v)} for every kill` },
-  dampers: { name: 'Dampers', unit: 0.08, text: (v) => `Take ${pct(v)} less damage` },
-  kickstart: { name: 'Kickstart', unit: 26, text: (v) => `Start each fight with a ${Math.round(v)} shield for 8 s` },
-  bore: { name: 'Wide Bore', unit: 0.22, text: (v) => `Shots are ${pct(v)} bigger` },
-  investor: { name: 'Investor', unit: 0.1, text: (v) => `Earn ${pct(v)} interest on scrap each wave, up to 30` },
-  bargain: { name: 'Bargain Bin', unit: 0.1, text: (v) => `Everything in the hub costs ${pct(v)} less` },
+  loader: { name: 'Quick Loader', unit: 0.18, limit: 1, text: (v) => `Charges refill ${pct(v)} faster`, combo: ['mortar'] },
+  heavy: { name: 'Heavy Rounds', unit: 0.13, limit: 0.8, text: (v) => `+${pct(v)} weapon damage` },
+  plating: { name: 'Plating', unit: 0.16, limit: 0.9, text: (v) => `+${pct(v)} max health` },
+  grease: { name: 'Grease', unit: 0.08, limit: 0.3, text: (v) => `+${pct(v)} movement speed` },
+  siphon: { name: 'Siphon', unit: 0.035, limit: 0.09, text: (v) => `Heal for ${tenth(v * 100)}% of damage dealt` },
+  capacitor: { name: 'Capacitor', unit: 0.18, limit: 0.8, text: (v) => `Abilities recharge ${pct(v)} faster` },
+  pressure: { name: 'Overpressure', unit: 0.13, limit: 0.45, text: (v) => `+${pct(v)} shot range and speed`, combo: ['flame', 'fist'] },
+  drum: { name: 'Bigger Drum', unit: 1, fixed: true, max: 3, text: () => '+1 weapon charge', combo: ['mortar', 'refill'] },
+  barbs: { name: 'Barbed Hull', unit: 0.12, limit: 0.3, text: (v) => `Whoever hits you takes ${pct(v)} of it back` },
+  nanites: { name: 'Nanites', unit: 1.5, limit: 5, text: (v) => `Repairs ${tenth(v)} health a second` },
+  rage: { name: 'Red Line', unit: 0.24, limit: 0.7, text: (v) => `+${pct(v)} weapon damage below 40% health` },
+  scavenger: { name: 'Scavenger', unit: 0.25, limit: 0.8, text: (v) => `+${pct(v)} scrap from waves` },
+  crit: { name: 'Lucky Spring', unit: 0.1, limit: 0.4, text: (v) => `${pct(v)} chance to hit for double` },
+  igniter: { name: 'Hot Rounds', unit: 0.22, limit: 0.7, text: (v) => `Weapon hits burn for ${pct(v)} more`, combo: ['flame', 'needle', 'flare'] },
+  chiller: { name: 'Cold Rounds', unit: 0.6, limit: 2, text: (v) => `Weapon hits slow for ${tenth(v)} s`, combo: ['frost', 'cryo'] },
+  splitter: {
+    name: 'Split Barrel', unit: 1, fixed: true, max: 3, text: () => '+1 shot, and more from abilities that fire several',
+    combo: ['rockets', 'nova', 'blades', 'barrage'],
+  },
+  amplifier: { name: 'Amplifier', unit: 0.16, limit: 0.7, text: (v) => `Abilities are ${pct(v)} stronger` },
+  opener: { name: 'Can Opener', unit: 0.18, limit: 0.5, text: (v) => `+${pct(v)} damage to enemies above 70% health`, combo: ['thunder', 'lance'] },
+  finisher: { name: 'Scrapper', unit: 0.25, limit: 0.7, text: (v) => `+${pct(v)} damage to enemies below 35% health` },
+  popper: { name: 'Chain Popper', unit: 15, limit: 45, text: (v) => `Bots you destroy explode for ${Math.round(v)}` },
+  eater: { name: 'Scrap Eater', unit: 2, limit: 6, text: (v) => `Heal ${tenth(v)} for every kill` },
+  dampers: { name: 'Dampers', unit: 0.08, limit: 0.3, text: (v) => `Take ${pct(v)} less damage` },
+  kickstart: { name: 'Kickstart', unit: 26, limit: 80, text: (v) => `Start each fight with a ${Math.round(v)} shield for 8 s` },
+  bore: { name: 'Wide Bore', unit: 0.24, limit: 0.8, text: (v) => `Shots are ${pct(v)} bigger`, combo: ['lance', 'disc', 'saw'] },
+  investor: { name: 'Investor', unit: 0.1, limit: 0.25, text: (v) => `Earn ${pct(v)} interest on scrap each wave, up to 30` },
+  bargain: { name: 'Bargain Bin', unit: 0.1, limit: 0.35, text: (v) => `Everything in the hub costs ${pct(v)} less` },
   wind: { name: 'Second Wind', unit: 1, fixed: true, max: 1, text: () => 'Survive a deadly hit once per fight, at 25% health' },
-  longfuse: { name: 'Long Fuse', unit: 0.14, text: (v) => `Explosions reach ${pct(v)} further` },
+  longfuse: {
+    name: 'Long Fuse', unit: 0.15, limit: 0.5, text: (v) => `Explosions reach ${pct(v)} further`,
+    combo: ['shell', 'mortar', 'frost', 'mine', 'rockets', 'barrage', 'flare'],
+  },
+  ricochet: {
+    name: 'Ricochet', unit: 1, fixed: true, max: 3, text: () => 'Shots bounce once more. Saws and discs, twice',
+    combo: ['saw', 'disc', 'nova', 'blades'],
+  },
+  arcs: {
+    name: 'Arc Rounds', unit: 1, fixed: true, max: 3, text: () => 'Hits spark to 1 more enemy. Arc Coil: 2 more, further',
+    combo: ['arc'],
+  },
 };
 
 /** How good a rolled part is. `q` is its strength against an average one. */
@@ -227,8 +250,21 @@ export function tierOf(q: number): number {
   return q >= 1.8 ? 3 : q >= 1.3 ? 2 : q >= 1.05 ? 1 : 0;
 }
 
-export function cogMax(id: CogId): number {
-  return COGS[id].max ?? MAX_COG_LEVEL;
+/** Whether another copy would still do something worth a pick. */
+export function cogOpen(l: Loadout, id: CogId): boolean {
+  const { max, limit } = COGS[id];
+  return max !== undefined ? (l.cogs[id]?.length ?? 0) < max : cogValue(l, id) < 0.85 * limit!;
+}
+
+/** What you wear that this part does something extra with, or that does something extra with it. */
+export function comboWith(l: Loadout, part: WeaponId | ModuleId | CogId): string | null {
+  const worn = [l.weapon, ...l.modules.flatMap((m) => (m ? [m.id] : []))];
+  if (part in COGS) {
+    const match = worn.find((id) => COGS[part as CogId].combo?.includes(id));
+    return match ? (match in WEAPONS ? WEAPONS[match as WeaponId] : MODULES[match as ModuleId]).name : null;
+  }
+  const cog = COG_IDS.find((id) => l.cogs[id]?.length && COGS[id].combo?.includes(part as WeaponId));
+  return cog ? COGS[cog].name : null;
 }
 
 export const CHASSIS_IDS = Object.keys(CHASSIS) as ChassisId[];
@@ -264,7 +300,9 @@ export function cogCount(l: Loadout): number {
 
 /** Everything your copies of this cog add up to. */
 export function cogValue(l: Loadout, id: CogId): number {
-  return COGS[id].unit * (l.cogs[id] ?? []).reduce((a, b) => a + b, 0);
+  const { unit, limit } = COGS[id];
+  const sum = unit * (l.cogs[id] ?? []).reduce((a, b) => a + b, 0);
+  return limit ? limit * (1 - Math.exp(-sum / limit)) : sum;
 }
 
 /** Rough strength of a build, for duel odds. */
@@ -310,12 +348,19 @@ export interface Stats extends Required<Omit<WeaponDef, 'name' | 'blurb' | 'radi
   kickstart: number;
   /** Survives one deadly hit per fight. */
   wind: boolean;
+  /** How far lightning jumps, against normal. */
+  chainReach: number;
+  /** Extra bounces, shots, burn share and slow seconds that abilities get from gear. */
+  ricochet: number;
+  split: number;
+  heat: number;
+  chill: number;
   /** Explosion size multiplier. */
   fuse: number;
   modules: [ModuleStats | null, ModuleStats | null];
 }
 
-export function computeStats(l: Loadout): Stats {
+export function computeStats(l: Loadout, wave = 1): Stats {
   const c = CHASSIS[l.chassis];
   const w = WEAPONS[l.weapon];
   const cog = (id: CogId) => cogValue(l, id);
@@ -326,11 +371,11 @@ export function computeStats(l: Loadout): Stats {
     if (!m) return null;
     const def = MODULES[m.id];
     const more = (m.bonus ?? 0) + cog('amplifier');
+    const faster = (1 + 0.07 * (m.level - 1)) * (1 + cog('capacitor'));
     return {
       id: m.id,
-      // A dash twice as long would only slam you into walls.
-      power: def.power * (1 + more * (m.id === 'dash' ? 0.45 : 1)),
-      cooldown: (def.cooldown * (m.id === 'dash' ? c.dashRecharge : 1) * (1 - 0.07 * (m.level - 1))) / (1 + cog('capacitor')),
+      power: def.power * (1 + (def.limit ? def.limit * (1 - Math.exp(-more / def.limit)) : more)),
+      cooldown: def.cooldown * (m.id === 'dash' ? c.dashRecharge : 1) * Math.max(FASTEST, 1 / faster),
     };
   };
   const base = w.pellets + (mastered && w.pellets > 1 ? 2 : 0);
@@ -345,18 +390,24 @@ export function computeStats(l: Loadout): Stats {
     shotSpeed: w.speed * reach,
     range: w.range * reach,
     shotRadius: w.radius * (1 + cog('bore')),
-    charges: w.charges + Math.round(cog('drum')) + (l.weaponLevel >= MAX_LEVEL ? 1 : 0),
+    charges: w.charges + Math.round(cog('drum')) + Math.floor(l.weaponLevel / CHARGE_EVERY),
     reload: w.reload / (1 + cog('loader')),
     interval: w.interval,
-    chains: w.chains + (mastered && w.chains ? 2 : 0),
-    bounces: w.bounces + (mastered && w.bounces ? 2 : 0),
+    chains: w.chains + (mastered && w.chains ? 2 : 0) + cog('arcs') * (w.chains ? 2 : 1),
+    chainReach: 1 + (w.chains ? 0.25 * cog('arcs') : 0),
+    bounces: w.bounces + (mastered && w.bounces ? 2 : 0) + cog('ricochet') * (w.bounces || w.returns ? 2 : 1),
+    ricochet: cog('ricochet'),
+    split: extra,
     pierce: w.pierce,
     blast: w.blast * (mastered ? 1.25 : 1) * fuse,
     knock: w.knock * (mastered ? 1.4 : 1),
-    burn: (w.burn ?? 0) + cog('igniter'),
-    slow: (w.slow ?? 0) + cog('chiller'),
+    // Fire feeds fire: weapons that already burn or freeze get half as much again.
+    burn: (w.burn ?? 0) + cog('igniter') * (w.burn ? 1.5 : 1),
+    slow: (w.slow ?? 0) + cog('chiller') * (w.slow ? 1.5 : 1),
+    heat: cog('igniter') * 1.5,
+    chill: cog('chiller') * 1.5,
     returns: w.returns ?? false,
-    maxHp: Math.round(c.hp * (1 + cog('plating'))),
+    maxHp: Math.round(c.hp * (1 + cog('plating')) * (1 + HEALTH_PER_WAVE * (wave - 1))),
     speed: c.speed * (1 + cog('grease')),
     radius: c.radius,
     dashSpeed: c.dashSpeed,
@@ -371,7 +422,7 @@ export function computeStats(l: Loadout): Stats {
     finisher: cog('finisher'),
     popper: cog('popper'),
     eater: cog('eater'),
-    armor: 1 - Math.min(0.45, cog('dampers')),
+    armor: 1 - cog('dampers'),
     kickstart: cog('kickstart'),
     wind: cog('wind') > 0,
     fuse,

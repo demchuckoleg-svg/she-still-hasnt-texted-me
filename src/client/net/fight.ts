@@ -276,7 +276,7 @@ export class Fight {
       };
       if (g.confirmed !== null && !latest.shots.has(g.confirmed)) return end();
       // Bouncing and returning shots hand over to the server's path once they turn.
-      const turns = g.kind === 'saw' || g.kind === 'disc';
+      const turns = g.kind === 'disc' || Boolean(this.stats?.bounces);
       if (Math.hypot(g.vx, g.vy) * g.age > g.range) return g.kind === 'disc' ? false : end();
       if (solidAt(this.map, x, y)) return turns ? false : end();
       const touches = (e: { x: number; y: number }, r: number) => Math.hypot(e.x - x, e.y - y) < r;

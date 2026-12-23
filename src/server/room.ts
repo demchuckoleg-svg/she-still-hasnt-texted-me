@@ -202,6 +202,7 @@ export class Room {
         if (isHost && inLobby) this.start();
         break;
       case 'pick': this.match?.pick(slot, m.index); break;
+      case 'skip': this.match?.skip(slot); break;
       case 'reroll': this.match?.reroll(slot); break;
       case 'buyPart': this.match?.buyPart(slot); break;
       case 'buyLife': this.match?.buyLife(slot); break;
@@ -305,7 +306,7 @@ export class Room {
   /** Pick, visit whichever stall is worth it, then wait at the gate. */
   private aiInHub(s: Seat, match: Match, p: MatchPlayer): InputCmd {
     if (p.picksLeft > 0) {
-      if (s.rng.next() < 0.02) match.pick(s.slot, Math.floor(s.rng.next() * 3));
+      if (s.rng.next() < 0.02) match.pick(s.slot, Math.floor(s.rng.next() * p.offers.length));
       return { ...IDLE_INPUT, aim: p.robot!.aim };
     }
     const d = match.duel;

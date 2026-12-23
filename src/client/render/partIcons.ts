@@ -10,7 +10,7 @@ const SIZE = 100;
 const GEAR_COLOR: Record<'damage' | 'body' | 'ability' | 'money', number> = { damage: 0xff6a3a, body: 0x5dff8a, ability: 0xb06bff, money: 0xffd04a };
 const GEAR_ROLE: Record<CogId, keyof typeof GEAR_COLOR> = {
   loader: 'damage', heavy: 'damage', pressure: 'damage', drum: 'damage', rage: 'damage', crit: 'damage', igniter: 'damage', chiller: 'damage',
-  splitter: 'damage', opener: 'damage', finisher: 'damage', popper: 'damage', bore: 'damage',
+  splitter: 'damage', opener: 'damage', finisher: 'damage', popper: 'damage', bore: 'damage', ricochet: 'damage', arcs: 'damage',
   plating: 'body', grease: 'body', siphon: 'body', barbs: 'body', nanites: 'body', eater: 'body', dampers: 'body', kickstart: 'body', wind: 'body',
   capacitor: 'ability', amplifier: 'ability', longfuse: 'ability', scavenger: 'money', investor: 'money', bargain: 'money',
 };

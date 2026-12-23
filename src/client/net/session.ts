@@ -177,7 +177,7 @@ export class Session {
 
   private myStats(): Stats | null {
     const mine = this.match?.players.find((p) => p.slot === this.slot);
-    return mine && !mine.out ? computeStats(mine.loadout) : null;
+    return mine && !mine.out ? computeStats(mine.loadout, this.match!.wave) : null;
   }
 
   private onSnapshot(bytes: Uint8Array): void {

@@ -5,7 +5,7 @@ import type { Bet, Duel, MatchSettings, Mode, PhaseKind, RoundResult } from '../
 import { PROJECTILE_KINDS, type InputCmd, type PilotState, type SimEvent } from '../sim/types';
 import { Reader, Writer, readAll, writeAll, type Fields, type RecordOf } from './schema';
 
-export const PROTOCOL = 4;
+export const PROTOCOL = 5;
 export const MAX_PLAYERS = 8;
 export const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 export const CODE_LENGTH = 4;
@@ -188,6 +188,7 @@ export type ClientMessage =
   | { t: 'settings'; settings: MatchSettings }
   | { t: 'start' }
   | { t: 'pick'; index: number }
+  | { t: 'skip' }
   | { t: 'reroll' }
   | { t: 'buyPart' }
   | { t: 'buyLife' }

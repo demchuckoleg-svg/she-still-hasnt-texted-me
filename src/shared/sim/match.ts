@@ -11,17 +11,20 @@ const secs = (s: number) => Math.round(s * TICK_RATE);
 
 export const TIMING = {
   waveCountdown: secs(2), wave: secs(35), bossWave: secs(55),
-  workshop: secs(24), gateOpens: secs(3), duelNoticeMin: secs(9),
+  workshop: secs(60), gateOpens: secs(3), duelNoticeMin: secs(9),
   fightCountdown: secs(3), ffa: secs(75), steamStart: secs(35), steamEnd: secs(68), duel: secs(25),
   results: secs(4.5), waveOutro: secs(1.3), deathView: secs(1.6),
 };
 
 export const PRICES = { reroll: 10, extraPart: 60, extraLife: 120, upgrade: 60 };
+/** Scrap for walking away from a pick. */
+export const SKIP_PAY = 15;
+/** What fights pay: a base, plus this much per wave so it keeps up with prices. */
+export const FIGHT_PAY = { win: 60, winPerWave: 5, lose: 25, losePerWave: 2, jackpot: 50, behind: 10 };
 /** Each extra part costs this much more than your last one, for the whole match. */
 export const PART_RAMP = 1.6;
 /** Each level costs this much more than the one before. */
 export const UPGRADE_RAMP = 1.5;
-const MAX_DISCOUNT = 0.4;
 const MAX_INTEREST = 30;
 /** More than this at once is noise. The rest wait outside until there is room. */
 const MAX_BOTS = 34;
@@ -106,6 +109,8 @@ export interface RoundResult {
   /** Scrap won or lost on the duel, by seat. */
   bets: { slot: number; on: number; gain: number }[];
   lostLife: number[];
+  /** Scrap earned by fighting, by seat. */
+  pay: { slot: number; amount: number }[];
 }
 
 export class Match {
@@ -215,7 +220,7 @@ export class Match {
     this.wave++;
     this.clearArenas();
     this.duel = null;
-    this.result = { kind: 'wave', winner: -1, jackpot: false, bets: [], lostLife: [] };
+    this.result = { kind: 'wave', winner: -1, jackpot: false, bets: [], lostLife: [], pay: [] };
     this.hub = this.newArena(HUB);
     this.hub.frozen = false;
     this.hub.peaceful = true;
@@ -227,7 +232,7 @@ export class Match {
     this.clump = Math.max(2, Math.ceil(line.length / CLUMPS));
     for (const p of this.active) {
       p.arena = this.newArena();
-      p.robot = p.arena.addRobot(p.slot, computeStats(p.loadout), this.map.width / 2, this.map.height / 2);
+      p.robot = p.arena.addRobot(p.slot, computeStats(p.loadout, this.wave), this.map.width / 2, this.map.height / 2);
       this.toSpawn.set(p.arena, [...line]);
       this.spawnTimer.set(p.arena, 0);
     }
@@ -299,7 +304,7 @@ export class Match {
     p.bonusPicks = 0;
     p.offers = rollOffers(p.loadout, this.rng, this.wave === 1);
     const [x, y] = HUB.starts[this.hub.robots.length % HUB.starts.length];
-    p.robot = this.hub.addRobot(p.slot, computeStats(p.loadout), x, y);
+    p.robot = this.hub.addRobot(p.slot, computeStats(p.loadout, this.wave), x, y);
   }
 
   /** Costs each of them a life. If several run out at once, whoever lasted longest, then hit hardest, ranks higher. */
@@ -344,7 +349,7 @@ export class Match {
       this.revision++;
     }
     if (this.remaining > 0) return;
-    for (const p of this.active) while (p.picksLeft > 0) this.pick(p.slot, 0);
+    for (const p of this.active) while (p.picksLeft > 0) this.autoPick(p);
     if (this.duel) this.startDuel();
     else if (this.ffaNext) this.startFfa();
     else this.startWave();
@@ -371,14 +376,38 @@ export class Match {
     const p = this.shopper(slot);
     const offer = p?.offers[index];
     if (!p || p.picksLeft <= 0) return false;
-    if (offer) {
-      p.loadout = applyOffer(p.loadout, offer);
-      this.hub.refit(p.robot!, computeStats(p.loadout));
-    }
+    if (!offer) return false;
+    p.loadout = applyOffer(p.loadout, offer);
+    this.hub.refit(p.robot!, computeStats(p.loadout, this.wave));
+    this.usePick(p);
+    return true;
+  }
+
+  /** Keep what you have, for a little scrap. */
+  skip(slot: number): boolean {
+    const p = this.shopper(slot);
+    if (!p || p.picksLeft <= 0) return false;
+    p.scrap += SKIP_PAY;
+    this.usePick(p);
+    return true;
+  }
+
+  private usePick(p: MatchPlayer): void {
     p.picksLeft--;
     p.offers = p.picksLeft > 0 ? rollOffers(p.loadout, this.rng, false) : [];
     this.revision++;
-    return true;
+  }
+
+  /** Out of time: take the first thing that doesn't throw away something you chose yourself. */
+  private autoPick(p: MatchPlayer): void {
+    const index = p.offers.findIndex((o) => (o.kind === 'module' ? !o.replaces : o.kind === 'cog' || o.id === p.loadout.weapon));
+    if (index < 0 || !this.pick(p.slot, index)) this.skip(p.slot);
+  }
+
+  private reward(p: MatchPlayer, won: boolean, extra = 0): { slot: number; amount: number } {
+    const amount = (won ? FIGHT_PAY.win + FIGHT_PAY.winPerWave * this.wave : FIGHT_PAY.lose + FIGHT_PAY.losePerWave * this.wave) + extra;
+    p.scrap += amount;
+    return { slot: p.slot, amount };
   }
 
   private pay(p: MatchPlayer, cost: number): boolean {
@@ -389,7 +418,7 @@ export class Match {
   }
 
   private price(p: MatchPlayer, base: number): number {
-    return Math.round(Math.round(base / 5) * 5 * (1 - Math.min(MAX_DISCOUNT, cogValue(p.loadout, 'bargain'))));
+    return Math.round(Math.round(base / 5) * 5 * (1 - cogValue(p.loadout, 'bargain')));
   }
 
   rerollCost(p: MatchPlayer): number {
@@ -443,7 +472,7 @@ export class Match {
     const cost = this.upgradeCost(p, target);
     if (cost === null || !this.pay(p, cost)) return false;
     p.loadout = applyUpgrade(p.loadout, target);
-    this.hub.refit(p.robot!, computeStats(p.loadout));
+    this.hub.refit(p.robot!, computeStats(p.loadout, this.wave));
     return true;
   }
 
@@ -489,7 +518,7 @@ export class Match {
     const order = fighters.map((p) => ({ p, k: this.rng.next() })).sort((a, b) => a.k - b.k);
     order.forEach(({ p }, i) => {
       const [x, y] = this.map.starts[i];
-      p.robot = arena.addRobot(p.slot, computeStats(p.loadout), x, y);
+      p.robot = arena.addRobot(p.slot, computeStats(p.loadout, this.wave), x, y);
     });
     for (const p of this.players) p.arena = arena;
     return arena;
@@ -521,7 +550,7 @@ export class Match {
 
   private settleDuel(winner: MatchPlayer, loser: MatchPlayer): void {
     const d = this.duel!;
-    const result: RoundResult = { kind: 'duel', winner: winner.slot, jackpot: false, bets: [], lostLife: [loser.slot] };
+    const result: RoundResult = { kind: 'duel', winner: winner.slot, jackpot: false, bets: [], lostLife: [loser.slot], pay: [] };
     let placed = 0;
     let backed = 0;
     for (const p of this.players) {
@@ -538,9 +567,8 @@ export class Match {
     }
     // Everyone who bet was against you, and you won anyway.
     result.jackpot = placed > 0 && backed === 0;
-    winner.scrap += 50 + (result.jackpot ? 50 : 0);
+    result.pay = [this.reward(winner, true, result.jackpot ? FIGHT_PAY.jackpot : 0), this.reward(loser, false)];
     winner.bonusPicks++;
-    loser.scrap += 20;
     this.takeLives([loser]);
     this.finishRound(result);
   }
@@ -570,9 +598,9 @@ export class Match {
     const winner = pool.reduce((a, b) => this.betterOf(a, b));
     winner.wins++;
     const fewest = Math.min(...this.active.map((p) => p.wins));
-    for (const p of this.active) p.scrap += (p === winner ? 40 : 20) + (p.wins === fewest ? 10 : 0);
+    const pay = this.active.map((p) => this.reward(p, p === winner, p.wins === fewest ? FIGHT_PAY.behind : 0));
     this.wavesLeft = wavesBeforeFfa(this.round, this.settings.waves);
-    this.finishRound({ kind: 'ffa', winner: winner.slot, jackpot: false, bets: [], lostLife: [] });
+    this.finishRound({ kind: 'ffa', winner: winner.slot, jackpot: false, bets: [], lostLife: [], pay });
   }
 
   private finishRound(result: RoundResult): void {
