@@ -198,6 +198,69 @@ const WEAPON_MODELS: Record<WeaponId, () => THREE.BufferGeometry> = {
     .box(0.09, 0.32, 0.1, -0.14, -0.14, 0.82, M.gold)
     .box(0.3, 0.05, 0.2, 0, 0.08, 0.6, M.ember, { glow: 0.8 })
     .build(),
+  // Six thin barrels in a ring, fed by a belt
+  hail: () => {
+    const b = new PartBuilder()
+      .box(0.24, 0.26, 0.34, 0, -0.14, 0.06, M.iron)
+      .ring(0.15, 0.03, 0, -0.14, 0.44, M.gold)
+      .ring(0.15, 0.03, 0, -0.14, 0.82, M.gold)
+      .box(0.3, 0.1, 0.16, 0.2, -0.08, 0.04, M.brass)
+      .cyl(0.05, 0.05, 0.08, 0, -0.14, 0.94, M.ember, { rx: Math.PI / 2, glow: 0.9 }, 8);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      b.cyl(0.035, 0.035, 0.72, Math.cos(a) * 0.1, -0.14 + Math.sin(a) * 0.1, 0.58, M.steel, { rx: Math.PI / 2 }, 6);
+    }
+    return b.build();
+  },
+  // Bellows and a wide burning mouth
+  flame: () => new PartBuilder()
+    .cyl(0.19, 0.19, 0.3, 0, -0.14, 0.06, M.leather, { rx: Math.PI / 2 }, 10)
+    .ring(0.19, 0.03, 0, -0.14, -0.02, M.brass)
+    .ring(0.19, 0.03, 0, -0.14, 0.14, M.brass)
+    .cyl(0.09, 0.09, 0.3, 0, -0.14, 0.34, M.copper, { rx: Math.PI / 2 })
+    .cyl(0.25, 0.1, 0.26, 0, -0.14, 0.6, M.dark, { rx: Math.PI / 2 }, 10)
+    .cyl(0.19, 0.19, 0.05, 0, -0.14, 0.72, M.ember, { rx: Math.PI / 2, glow: 1 }, 10)
+    .cyl(0.08, 0.08, 0.32, 0.18, 0.02, 0.06, M.red, { rx: Math.PI / 2 })
+    .build(),
+  // Fat rune-carved pipe, pointing up a little
+  mortar: () => new PartBuilder()
+    .cyl(0.27, 0.27, 0.2, 0, -0.16, 0.04, M.dark, { rx: Math.PI / 2 }, 12)
+    .cyl(0.3, 0.26, 0.66, 0, -0.04, 0.42, M.steel, { rx: 1.2 }, 12)
+    .ring(0.3, 0.05, 0, 0.06, 0.7, M.gold, { rx: -0.35 })
+    .cyl(0.22, 0.22, 0.06, 0, 0.07, 0.72, M.violet, { rx: 1.2, glow: 1 }, 12)
+    .box(0.06, 0.05, 0.3, 0, 0.22, 0.36, M.violet, { rx: -0.35, glow: 1 })
+    .box(0.05, 0.12, 0.2, 0.28, -0.05, 0.4, M.violet, { glow: 1 })
+    .box(0.05, 0.12, 0.2, -0.28, -0.05, 0.4, M.violet, { glow: 1 })
+    .build(),
+  // Rack of throwing discs with one ready
+  disc: () => new PartBuilder()
+    .box(0.2, 0.18, 0.36, 0, -0.16, 0.1, M.iron)
+    .cyl(0.3, 0.3, 0.04, 0, -0.04, 0.46, M.steel, {}, 14)
+    .cyl(0.34, 0.34, 0.02, 0, -0.04, 0.46, M.cyan, { glow: 0.9 }, 14)
+    .cyl(0.12, 0.12, 0.1, 0, -0.03, 0.46, M.gold, {}, 10)
+    .cyl(0.22, 0.22, 0.04, 0, -0.14, 0.2, M.brass, {}, 12)
+    .cyl(0.22, 0.22, 0.04, 0, 0.0, 0.1, M.brass, {}, 12)
+    .build(),
+  // Glass tank of acid with three needles
+  needle: () => new PartBuilder()
+    .box(0.2, 0.2, 0.3, 0, -0.16, 0.06, M.dark)
+    .cyl(0.13, 0.13, 0.28, 0, 0.04, 0.08, 0xa8ff4a, { rx: Math.PI / 2, glow: 0.9 }, 10)
+    .cyl(0.15, 0.15, 0.05, 0, 0.04, 0.24, M.brass, { rx: Math.PI / 2 }, 10)
+    .cyl(0.15, 0.15, 0.05, 0, 0.04, -0.08, M.brass, { rx: Math.PI / 2 }, 10)
+    .cyl(0.02, 0.05, 0.62, 0, -0.1, 0.54, M.steel, { rx: Math.PI / 2 }, 6)
+    .cyl(0.02, 0.05, 0.54, 0.1, -0.18, 0.48, M.steel, { rx: Math.PI / 2 }, 6)
+    .cyl(0.02, 0.05, 0.54, -0.1, -0.18, 0.48, M.steel, { rx: Math.PI / 2 }, 6)
+    .build(),
+  // Cold crystal held in brass claws
+  frost: () => new PartBuilder()
+    .cyl(0.12, 0.16, 0.32, 0, -0.14, 0.1, M.steel, { rx: Math.PI / 2 }, 10)
+    .cyl(0, 0.17, 0.34, 0, -0.14, 0.72, 0x9aeaff, { rx: Math.PI / 2, glow: 0.8 }, 6)
+    .cyl(0.17, 0, 0.24, 0, -0.14, 0.43, 0x9aeaff, { rx: Math.PI / 2, glow: 0.8 }, 6)
+    .box(0.05, 0.06, 0.5, 0.18, -0.14, 0.42, M.brass, { ry: 0.12 })
+    .box(0.05, 0.06, 0.5, -0.18, -0.14, 0.42, M.brass, { ry: -0.12 })
+    .box(0.06, 0.05, 0.5, 0, 0.05, 0.42, M.brass, { rx: 0.12 })
+    .ring(0.18, 0.03, 0, -0.14, 0.24, M.gold)
+    .build(),
 };
 
 const MODULE_MODELS: Record<ModuleId, () => THREE.BufferGeometry> = {
@@ -260,7 +323,81 @@ const MODULE_MODELS: Record<ModuleId, () => THREE.BufferGeometry> = {
     .ball(0.09, 0.1, 0.54, 0, M.violet, { glow: 1 })
     .ball(0.09, -0.1, 0.54, 0, M.violet, { glow: 1 })
     .build(),
+  ram: () => new PartBuilder()
+    .box(0.4, 0.2, 0.18, 0, 0.08, 0, M.iron)
+    .cyl(0, 0.09, 0.3, 0.13, 0.1, 0.22, M.gold, { rx: Math.PI / 2 }, 6)
+    .cyl(0, 0.09, 0.3, -0.13, 0.1, 0.22, M.gold, { rx: Math.PI / 2 }, 6)
+    .box(0.42, 0.05, 0.05, 0, 0.17, 0.1, M.red, { glow: 0.9 })
+    .build(),
+  nova: () => {
+    const b = new PartBuilder().ball(0.17, 0, 0.12, 0, M.copper).cyl(0.08, 0.08, 0.1, 0, 0.28, 0, M.ember, { glow: 1 });
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      b.box(0.08, 0.08, 0.08, Math.cos(a) * 0.2, 0.12, Math.sin(a) * 0.2, M.gold);
+    }
+    return b.build();
+  },
+  cryo: () => new PartBuilder()
+    .cyl(0.14, 0.14, 0.24, 0, 0.06, 0, M.steel, {}, 10)
+    .cyl(0, 0.1, 0.26, 0, 0.3, 0, 0x9aeaff, { glow: 0.9 }, 5)
+    .cyl(0, 0.07, 0.2, 0.12, 0.24, 0, 0x9aeaff, { glow: 0.9, rz: -0.5 }, 5)
+    .cyl(0, 0.07, 0.2, -0.12, 0.24, 0, 0x9aeaff, { glow: 0.9, rz: 0.5 }, 5)
+    .build(),
+  flare: () => new PartBuilder()
+    .cyl(0.2, 0.1, 0.2, 0, 0.02, 0, M.dark, {}, 8)
+    .ring(0.2, 0.03, 0, 0.12, 0, M.brass, { rx: Math.PI / 2 })
+    .ball(0.16, 0, 0.2, 0, M.ember, { glow: 1 })
+    .cyl(0, 0.08, 0.2, 0, 0.4, 0, 0xffd04a, { glow: 1 }, 5)
+    .build(),
+  barrage: () => new PartBuilder()
+    .box(0.42, 0.14, 0.24, 0, 0, 0, M.iron)
+    .cyl(0.08, 0.08, 0.3, 0.14, 0.18, 0, M.copper, { rx: 0.4 })
+    .cyl(0.08, 0.08, 0.36, 0, 0.2, 0, M.copper, { rx: 0.4 })
+    .cyl(0.08, 0.08, 0.3, -0.14, 0.18, 0, M.copper, { rx: 0.4 })
+    .ball(0.06, 0.14, 0.34, 0.06, M.violet, { glow: 1 })
+    .ball(0.06, 0, 0.4, 0.08, M.violet, { glow: 1 })
+    .ball(0.06, -0.14, 0.34, 0.06, M.violet, { glow: 1 })
+    .build(),
+  drain: () => new PartBuilder()
+    .cyl(0.14, 0.18, 0.12, 0, 0, 0, M.dark, {}, 8)
+    .ball(0.13, 0, 0.18, 0, M.red, { glow: 1 })
+    .ring(0.19, 0.03, 0, 0.18, 0, M.gold)
+    .ring(0.19, 0.03, 0, 0.18, 0, M.gold, { ry: Math.PI / 2 })
+    .build(),
+  blades: () => new PartBuilder()
+    .cyl(0.07, 0.07, 0.3, 0, 0.08, 0, M.dark)
+    .gear(0.24, 6, 0.04, 0, 0.06, 0, M.steel, { rx: Math.PI / 2 })
+    .gear(0.2, 6, 0.04, 0, 0.18, 0, M.steel, { rx: Math.PI / 2 })
+    .ball(0.07, 0, 0.27, 0, M.cyan, { glow: 1 })
+    .build(),
+  magnet: () => new PartBuilder()
+    .box(0.36, 0.1, 0.12, 0, 0, 0, M.red)
+    .box(0.1, 0.26, 0.12, 0.13, 0.14, 0, M.red)
+    .box(0.1, 0.26, 0.12, -0.13, 0.14, 0, M.red)
+    .box(0.1, 0.1, 0.13, 0.13, 0.3, 0, M.steel)
+    .box(0.1, 0.1, 0.13, -0.13, 0.3, 0, M.steel)
+    .box(0.14, 0.03, 0.03, 0, 0.32, 0, M.cyan, { glow: 1 })
+    .build(),
+  thunder: () => new PartBuilder()
+    .cyl(0.16, 0.2, 0.1, 0, 0, 0, M.iron, {}, 8)
+    .cyl(0.03, 0.05, 0.5, 0, 0.26, 0, M.gold)
+    .ring(0.1, 0.025, 0, 0.2, 0, M.copper, { rx: Math.PI / 2 })
+    .ring(0.08, 0.025, 0, 0.32, 0, M.copper, { rx: Math.PI / 2 })
+    .ball(0.08, 0, 0.54, 0, 0xffe07a, { glow: 1 })
+    .build(),
+  refill: () => new PartBuilder()
+    .cyl(0.2, 0.2, 0.16, 0, 0.08, 0, M.brass, { rx: Math.PI / 2 }, 12)
+    .cyl(0.045, 0.045, 0.2, 0.1, 0.13, 0, M.ember, { rx: Math.PI / 2, glow: 0.9 }, 6)
+    .cyl(0.045, 0.045, 0.2, -0.1, 0.13, 0, M.ember, { rx: Math.PI / 2, glow: 0.9 }, 6)
+    .cyl(0.045, 0.045, 0.2, 0, -0.03, 0, M.ember, { rx: Math.PI / 2, glow: 0.9 }, 6)
+    .box(0.06, 0.2, 0.06, 0.2, 0.2, 0, M.steel, { rz: -0.5 })
+    .build(),
 };
+
+/** The bare part, for menus. */
+export function partGeometry(o: { kind: 'weapon'; id: WeaponId } | { kind: 'module'; id: ModuleId }): THREE.BufferGeometry {
+  return o.kind === 'weapon' ? geo(`weapon:${o.id}`, WEAPON_MODELS[o.id]) : geo(`module:${o.id}`, MODULE_MODELS[o.id]);
+}
 
 const GEAR = () => new PartBuilder()
   .gear(0.17, 8, 0.05, 0, 0, 0, M.gold)
@@ -280,6 +417,7 @@ function geo(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometr
 /** Band around a levelled part: gold at level 2, glowing at level 3. */
 const TRIM = (level: number) => () => {
   const b = new PartBuilder().ring(0.24, 0.045, 0, 0, 0, M.gold);
+  if (level >= 5) b.ring(0.36, 0.05, 0, 0, 0, M.ember, { glow: 1 });
   if (level >= 3) b.ring(0.3, 0.04, 0, 0, 0.05, M.cyan, { glow: 1 }).ring(0.3, 0.03, 0, 0, -0.06, M.violet, { glow: 1 });
   return b.build();
 };
@@ -432,7 +570,7 @@ export class RobotModel {
   private fit(s: PartSpec): FittedPart {
     const mesh = this.mesh(geo(s.key, s.geometry), s.parent === 'upper' ? this.upper : this.lower);
     const level = Math.floor(s.level ?? 1);
-    const scale = 1 + 0.13 * (level - 1);
+    const scale = 1 + 0.09 * (level - 1);
     mesh.position.set(...s.at);
     mesh.rotation.y = s.turn ?? 0;
     mesh.scale.setScalar(scale);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FOUNDRY } from '../src/shared/data/maps';
-import { computeStats, starterLoadout, WEAPONS, type ChassisId, type Loadout } from '../src/shared/data/parts';
+import { computeStats, MODULE_IDS, starterLoadout, WEAPONS, type ChassisId, type Loadout } from '../src/shared/data/parts';
 import { Arena, PVP_DAMAGE } from '../src/shared/sim/arena';
 import { insideBlock } from '../src/shared/sim/geometry';
 import { Rng } from '../src/shared/sim/rng';
@@ -208,4 +208,125 @@ test('popping a bomber hurts the bots around it', () => {
   a.damageBot(bomb, 999, 0, me);
   assert.ok(other.hp < other.maxHp);
   assert.equal(me.hp, me.maxHp);
+});
+
+const cogs = (c: Loadout['cogs']): Partial<Loadout> => ({ cogs: c });
+const idle = (a: Arena, ticks: number) => {
+  for (let i = 0; i < ticks; i++) a.step(new Map());
+};
+/** Something big that stands still, ready to be hit. */
+function target(a: Arena, x: number, y: number, kind: Parameters<Arena['spawnBot']>[0] = 'golem') {
+  return Object.assign(a.spawnBot(kind, x, y), { state: 'recover' as const, timer: 99 });
+}
+
+test('fire and acid keep hurting after the hit, then stop', () => {
+  const a = new Arena(FOUNDRY, 1);
+  const me = spawn(a, 'automaton', 1, 13, 13, { weapon: 'needle' });
+  const b = target(a, 17, 13);
+  for (let i = 0; i < 12; i++) a.step(new Map([[me.id, cmd({ fire: i === 0 })]]));
+  const after = b.hp;
+  assert.ok(after < b.maxHp && b.burnTime > 0);
+  idle(a, 75);
+  assert.ok(b.hp < after - 6, 'acid kept eating');
+  assert.equal(b.burnTime, 0);
+  const settled = b.hp;
+  idle(a, 30);
+  assert.equal(b.hp, settled);
+});
+
+test('a return disc cuts on the way out and on the way back', () => {
+  const a = new Arena(FOUNDRY, 1);
+  const me = spawn(a, 'automaton', 1, 10, 13, { weapon: 'disc' });
+  const b = target(a, 14, 13);
+  for (let i = 0; i < 45; i++) a.step(new Map([[me.id, cmd({ fire: i === 0 })]]));
+  assert.equal(a.events.filter((e) => e.type === 'hit' && e.targetId === b.id).length, 2);
+});
+
+test('cold weapons slow bots and robots', () => {
+  const { a, me, foe } = duel({ weapon: 'frost' }, 16);
+  for (let i = 0; i < 12; i++) a.step(new Map([[me.id, cmd({ fire: i === 0 })]]));
+  assert.ok(foe.slow > 0);
+  const before = foe.x;
+  for (let i = 0; i < 20; i++) a.step(new Map([[foe.id, cmd({ moveX: 1 })]]));
+  const slowed = foe.x - before;
+  foe.slow = 0;
+  const again = foe.x;
+  for (let i = 0; i < 20; i++) a.step(new Map([[foe.id, cmd({ moveX: 1 })]]));
+  assert.ok(slowed < (foe.x - again) * 0.8);
+});
+
+test('a bulwark shrugs off shots from the front, not from behind or from fire', () => {
+  const hurt = (angle: number, burning = false) => {
+    const a = new Arena(FOUNDRY, 1);
+    const b = Object.assign(a.spawnBot('bulwark', 15, 13), { state: 'move' as const, aim: Math.PI });
+    a.damageBot(b, 20, angle, null, burning);
+    return b.maxHp - b.hp;
+  };
+  assert.equal(hurt(0), 5);
+  assert.equal(hurt(Math.PI), 20);
+  assert.equal(hurt(0, true), 20);
+});
+
+test('splitters burst into mites, menders heal, the queen breeds', () => {
+  const a = new Arena(FOUNDRY, 1);
+  a.damageBot(target(a, 15, 13, 'splitter'), 999, 0, null);
+  idle(a, 1);
+  assert.equal(a.bots.filter((b) => b.kind === 'mite').length, 3);
+
+  const c = new Arena(FOUNDRY, 1);
+  spawn(c, 'boiler', 1, 15, 17);
+  const hurt = Object.assign(target(c, 15, 12, 'brute'), { hp: 20 });
+  Object.assign(c.spawnBot('mender', 16, 12), { state: 'windup', timer: 0.1 });
+  idle(c, 6);
+  assert.ok(hurt.hp > 40);
+
+  const q = new Arena(FOUNDRY, 1);
+  const r = spawn(q, 'boiler', 1, 15, 17);
+  q.spawnBot('queen', 15, 9);
+  let most = 0;
+  for (let i = 0; i < 30 * 40; i++) {
+    r.hp = r.maxHp;
+    q.step(new Map());
+    q.events.length = 0;
+    most = Math.max(most, q.bots.filter((b) => b.kind === 'mite').length);
+  }
+  assert.ok(most >= 4 && most <= 20, `${most} mites`);
+});
+
+test('gear does what it says', () => {
+  const second = duel(cogs({ wind: [1] }), 20);
+  second.a.damageRobot(second.me, 9999, 0, null);
+  assert.ok(second.me.alive && second.me.hp === second.me.maxHp * 0.25);
+  second.a.damageRobot(second.me, 9999, 0, null);
+  assert.equal(second.me.alive, false);
+
+  const armoured = duel(cogs({ dampers: [2, 2, 2] }), 20);
+  armoured.a.damageRobot(armoured.me, 50, 0, null);
+  assert.ok(Math.abs(armoured.me.maxHp - armoured.me.hp - 50 * (1 - 0.45)) < 0.01, 'and never more than 45%');
+
+  const popper = duel(cogs({ popper: [1], eater: [1] }), 24);
+  popper.me.hp = 50;
+  const near = target(popper.a, 9, 13);
+  popper.a.damageBot(target(popper.a, 8, 13, 'chaser'), 999, 0, popper.me);
+  assert.ok(near.hp < near.maxHp && popper.me.hp === 52);
+
+  const start = duel(cogs({ kickstart: [1] }), 24);
+  assert.equal(start.me.shield, 26);
+});
+
+test('every ability can be used without breaking anything', () => {
+  for (const id of MODULE_IDS) {
+    const { a, me, foe } = duel({ modules: [{ id, level: 1 }, null] }, 15);
+    for (let i = 0; i < 6; i++) target(a, 12 + i, 11, i % 2 ? 'chaser' : 'brute');
+    me.hp = 40;
+    me.charges = 0;
+    const before = JSON.stringify([foe.hp, a.bots.map((b) => b.hp)]);
+    for (let i = 0; i < 60; i++) a.step(new Map([[me.id, cmd({ modA: i === 0 })]]));
+    assert.ok(me.cdA > 0, `${id} was used`);
+    const hits = before !== JSON.stringify([foe.hp, a.bots.map((b) => b.hp)]);
+    const peaceful = ['dash', 'shield', 'mine', 'overclock', 'repair', 'refill'].includes(id);
+    assert.ok(hits || peaceful, `${id} hurt nobody`);
+    if (id === 'refill') assert.ok(me.charges === me.stats.charges);
+    for (const e of [...a.robots, ...a.bots]) assert.ok(Number.isFinite(e.x + e.y + e.hp));
+  }
 });

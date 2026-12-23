@@ -40,13 +40,23 @@ export interface PilotState {
   fireTimer: number;
   /** Remembers a trigger pull briefly so one that lands between shots isn't lost. */
   fireBuffer: number;
+  /** Seconds left walking slowly. */
+  slow: number;
   /** Seconds of Overclock left. */
   boost: number;
   cdA: number;
   cdB: number;
 }
 
-export interface Robot extends PilotState {
+/** Fire and acid: damage over time. */
+export interface Burning {
+  burnRate: number;
+  burnTime: number;
+  /** Robot that lit it, or 0. */
+  burnBy: number;
+}
+
+export interface Robot extends PilotState, Burning {
   id: number;
   /** Player seat, 0-7. */
   slot: number;
@@ -60,6 +70,10 @@ export interface Robot extends PilotState {
   alive: boolean;
   damageDealt: number;
   kills: number;
+  /** Wave strength destroyed, which is what waves pay for. */
+  loot: number;
+  /** Second Wind already spent. */
+  revived: boolean;
   /** Tick it died on, or -1. */
   diedAt: number;
 }
@@ -67,7 +81,7 @@ export interface Robot extends PilotState {
 export type BotState = 'spawn' | 'move' | 'windup' | 'lunge' | 'recover';
 export const BOT_STATES: readonly BotState[] = ['spawn', 'move', 'windup', 'lunge', 'recover'];
 
-export interface Bot {
+export interface Bot extends Burning {
   id: number;
   kind: BotKind;
   x: number;
@@ -81,6 +95,8 @@ export interface Bot {
   state: BotState;
   timer: number;
   hasHit: boolean;
+  /** Seconds left moving slowly. */
+  slow: number;
 }
 
 export interface Turret {
@@ -107,10 +123,12 @@ export interface Mine {
   arming: number;
   life: number;
   damage: number;
+  blast: number;
 }
 
-export type ProjectileKind = 'rivet' | 'bolt' | 'orb' | 'saw' | 'hook' | 'slug' | 'shell' | 'lance' | 'punch' | 'rocket';
-export const PROJECTILE_KINDS: readonly ProjectileKind[] = ['rivet', 'bolt', 'orb', 'saw', 'hook', 'slug', 'shell', 'lance', 'punch', 'rocket'];
+export type ProjectileKind = 'rivet' | 'bolt' | 'orb' | 'saw' | 'hook' | 'slug' | 'shell' | 'lance' | 'punch' | 'rocket'
+  | 'hail' | 'flame' | 'mortar' | 'disc' | 'needle' | 'frost';
+export const PROJECTILE_KINDS: readonly ProjectileKind[] = ['rivet', 'bolt', 'orb', 'saw', 'hook', 'slug', 'shell', 'lance', 'punch', 'rocket', 'hail', 'flame', 'mortar', 'disc', 'needle', 'frost'];
 
 /** Flies in straight lines, so clients only need its last turning point (`ox`, `oy`, `born`). */
 export interface Projectile {
@@ -135,6 +153,10 @@ export interface Projectile {
   blast: number;
   knock: number;
   pvp: number;
+  burn: number;
+  slow: number;
+  /** Units it flies back once it gets to the end, or 0. */
+  returns: number;
   /** Which trigger pull and pellet made it, so the shooter can match it to a predicted one. */
   shot: number;
   pellet: number;

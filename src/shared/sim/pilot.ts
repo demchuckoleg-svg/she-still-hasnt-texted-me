@@ -9,6 +9,11 @@ const FIRE_BUFFER = 0.2;
 /** How fast shoves die out, per second. */
 export const SHOVE_FADE = 7;
 
+/** Ram is a fixed charge; only its hit gets stronger. */
+export const RAM_TIME = 0.2;
+/** Walking speed while slowed. */
+export const SLOWED = 0.6;
+
 export interface PilotActions {
   dashed: boolean;
   fired: boolean;
@@ -19,7 +24,7 @@ export interface PilotActions {
 export function newPilot(x: number, y: number, stats: Stats): PilotState {
   return {
     x, y, vx: 0, vy: 0, dashTimer: 0, dashX: 0, dashY: 0, stun: 0, kx: 0, ky: 0,
-    charges: stats.charges, reloadTimer: 0, fireTimer: 0, fireBuffer: 0, boost: 0, cdA: 0, cdB: 0,
+    charges: stats.charges, reloadTimer: 0, fireTimer: 0, fireBuffer: 0, slow: 0, boost: 0, cdA: 0, cdB: 0,
   };
 }
 
@@ -40,6 +45,7 @@ export function stepPilot(s: PilotState, stats: Stats, input: InputCmd, map: Are
     my /= len;
   }
 
+  s.slow = Math.max(0, s.slow - dt);
   s.boost = Math.max(0, s.boost - dt);
   s.cdA = Math.max(0, s.cdA - dt);
   s.cdB = Math.max(0, s.cdB - dt);
@@ -55,11 +61,16 @@ export function stepPilot(s: PilotState, stats: Stats, input: InputCmd, map: Are
   for (const m of [out.modA && a, out.modB && b]) {
     if (!m) continue;
     if (m.id === 'overclock') s.boost = m.power;
-    if (m.id !== 'dash') continue;
-    // Follows the stick, or the aim when standing still.
-    s.dashX = len > 0.15 ? input.moveX / len : Math.cos(input.aim);
-    s.dashY = len > 0.15 ? input.moveY / len : Math.sin(input.aim);
-    s.dashTimer = stats.dashTime * m.power;
+    if (m.id === 'refill') {
+      s.boost = Math.max(s.boost, m.power);
+      s.charges = stats.charges;
+    }
+    if (m.id !== 'dash' && m.id !== 'ram') continue;
+    // A dash follows the stick, or the aim when standing still. A ram always goes where you aim.
+    const steered = m.id === 'dash' && len > 0.15;
+    s.dashX = steered ? input.moveX / len : Math.cos(input.aim);
+    s.dashY = steered ? input.moveY / len : Math.sin(input.aim);
+    s.dashTimer = m.id === 'dash' ? stats.dashTime * m.power : RAM_TIME;
     out.dashed = true;
   }
 
@@ -68,7 +79,7 @@ export function stepPilot(s: PilotState, stats: Stats, input: InputCmd, map: Are
     s.vx = s.dashX * stats.dashSpeed;
     s.vy = s.dashY * stats.dashSpeed;
   } else {
-    const speed = stats.speed * (s.boost > 0 ? 1.25 : 1);
+    const speed = stats.speed * (s.boost > 0 ? 1.25 : 1) * (s.slow > 0 ? SLOWED : 1);
     const k = 1 - Math.exp(-ACCEL * dt);
     s.vx += (mx * speed - s.vx) * k;
     s.vy += (my * speed - s.vy) * k;
@@ -102,14 +113,17 @@ export function stepPilot(s: PilotState, stats: Stats, input: InputCmd, map: Are
 }
 
 export interface ShotSpec {
-  kind: 'rivet' | 'orb' | 'saw' | 'shell' | 'lance' | 'punch';
+  kind: 'rivet' | 'orb' | 'saw' | 'shell' | 'lance' | 'punch' | 'hail' | 'flame' | 'mortar' | 'disc' | 'needle' | 'frost';
   x: number;
   y: number;
   vx: number;
   vy: number;
 }
 
-const SHOT_KIND = { rivet: 'rivet', arc: 'orb', saw: 'saw', shell: 'shell', lance: 'lance', fist: 'punch' } as const;
+export const SHOT_KIND = {
+  rivet: 'rivet', arc: 'orb', saw: 'saw', shell: 'shell', lance: 'lance', fist: 'punch',
+  hail: 'hail', flame: 'flame', mortar: 'mortar', disc: 'disc', needle: 'needle', frost: 'frost',
+} as const;
 
 /** The projectiles one trigger pull makes. Shared so a client can draw its own shots at once. */
 export function weaponShots(stats: Stats, x: number, y: number, aim: number): ShotSpec[] {
@@ -118,10 +132,12 @@ export function weaponShots(stats: Stats, x: number, y: number, aim: number): Sh
   const py = y + Math.sin(aim) * muzzle;
   const out: ShotSpec[] = [];
   for (let i = 0; i < stats.pellets; i++) {
-    const t = stats.pellets > 1 ? i / (stats.pellets - 1) - 0.5 : 0;
+    // A stream wobbles left and right instead of sweeping across.
+    const place = stats.stagger ? (i * 3) % stats.pellets : i;
+    const t = stats.pellets > 1 ? place / (stats.pellets - 1) - 0.5 : 0;
     const angle = aim + t * stats.spread;
     // Alternating speeds make the blast ragged without needing randomness.
-    const speed = stats.shotSpeed * (stats.pellets > 1 ? 0.94 + 0.1 * ((i * 7) % 3) / 2 : 1);
+    const speed = stats.shotSpeed * (stats.stagger ? 1 - (stats.stagger * i) / stats.pellets : stats.pellets > 1 ? 0.94 + 0.1 * ((i * 7) % 3) / 2 : 1);
     out.push({ kind: SHOT_KIND[stats.weapon], x: px, y: py, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed });
   }
   return out;

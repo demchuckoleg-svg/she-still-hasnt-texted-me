@@ -48,14 +48,16 @@ export class Game {
     this.lastFrame = now;
     const { fight, match } = this.session;
     const fighting = fight !== null && match !== null;
+    const picking = this.screens.picking;
     this.app.classList.toggle('touch', this.input.touchMode);
-    this.app.classList.toggle('playing', fighting && fight.stats !== null);
+    this.app.classList.toggle('playing', fighting && fight.stats !== null && !picking);
 
-    if (fighting !== this.input.enabled) {
-      this.input.enabled = fighting;
+    // A menu over the whole screen takes the controls with it.
+    if ((fighting && !picking) !== this.input.enabled) {
+      this.input.enabled = fighting && !picking;
       this.input.reset();
-      this.accumulator = 0;
     }
+    if (!fighting) this.accumulator = 0;
     if (fighting) {
       this.input.abilities = fight.stats?.modules.map((m) => m?.id ?? null) ?? [null, null];
       // Nudge our clock so the server always has an input or two in hand, and no more.
@@ -65,13 +67,10 @@ export class Game {
         this.accumulator -= DT;
         this.session.sendInput(fight.predict(this.input.sample()));
       }
-      this.world.closed = new Set([
-        ...(match.mode === 'ffa' || this.session.you?.boughtLife ? ['life' as const] : []),
-        ...(match.duel ? [] : ['bookie' as const]),
-      ]);
+      this.world.closed = new Set(match.duel ? [] : ['bookie' as const]);
       this.world.boxes = this.screens.cornerBoxes;
       this.world.readyCount = match.players.filter((p) => p.ready).length;
-      this.world.drawFight(dt, performance.now(), this.accumulator / DT, fight, this.pilots(), this.input, this.screens.panelOpen);
+      this.world.drawFight(dt, performance.now(), this.accumulator / DT, fight, this.pilots(), this.input);
     } else {
       this.world.drawStage(dt, this.pilots(), null);
     }

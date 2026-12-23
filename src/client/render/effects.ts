@@ -11,10 +11,11 @@ export interface ShotLook {
   color: number;
 }
 
-/** Length, height and width of each kind of shot. Saws have their own mesh. */
-const SHOT_SIZE: Record<Exclude<ProjectileKind, 'saw'>, [number, number, number]> = {
+/** Length, height and width of each kind of shot. Saws and discs have their own mesh. */
+const SHOT_SIZE: Record<Exclude<ProjectileKind, 'saw' | 'disc'>, [number, number, number]> = {
   rivet: [0.55, 0.14, 0.14], bolt: [0.42, 0.3, 0.3], orb: [0.44, 0.44, 0.44], hook: [0.5, 0.22, 0.4], slug: [0.34, 0.12, 0.12],
   shell: [0.5, 0.46, 0.46], lance: [2.2, 0.14, 0.14], punch: [0.5, 0.7, 1.2], rocket: [0.46, 0.2, 0.2],
+  hail: [0.62, 0.1, 0.1], flame: [0.42, 0.42, 0.42], mortar: [0.62, 0.62, 0.62], needle: [0.7, 0.09, 0.09], frost: [0.44, 0.44, 0.44],
 };
 
 interface Arc {
@@ -296,7 +297,7 @@ export class Effects {
     let saws = 0;
     for (const p of shots) {
       dummy.position.set(p.x, 0.85, p.y);
-      if (p.kind === 'saw') {
+      if (p.kind === 'saw' || p.kind === 'disc') {
         if (saws >= MAX_SAWS) continue;
         dummy.rotation.set(0, this.time * 26, 0);
         dummy.scale.setScalar(1);
@@ -307,19 +308,32 @@ export class Effects {
         continue;
       }
       if (n >= MAX_SHOTS) continue;
-      const spin = p.kind === 'orb' ? this.time * 14 : 0;
+      if (p.kind === 'flame') {
+        // Fire is particles all the way through; a solid box would look like a brick.
+        this.spark(p.x + spread(0.2), 0.8, p.y + spread(0.2), p.vx * 0.3 + spread(1), 1 + spread(1), p.vy * 0.3 + spread(1), Math.random() < 0.5 ? 0xffc04a : p.color, 3, 0.2, 0.2);
+        continue;
+      }
+      const spin = p.kind === 'orb' || p.kind === 'frost' || p.kind === 'mortar' ? this.time * 14 : 0;
       dummy.rotation.set(spin, -Math.atan2(p.vy, p.vx), spin);
       dummy.scale.set(...SHOT_SIZE[p.kind]);
       dummy.updateMatrix();
       this.shotMesh.setMatrixAt(n, dummy.matrix);
       this.shotMesh.setColorAt(n++, tmp.set(p.color).multiplyScalar(2.6));
       if (p.kind === 'rocket' && Math.random() < 0.7) this.puff(p.x, 0.85, p.y, 0.14, 0xb8aaa0, 0.4, 0.15);
+      if (p.kind === 'mortar' && Math.random() < 0.5) this.puff(p.x, 0.85, p.y, 0.18, 0x9a8fb0, 0.4, 0.15);
+      if (p.kind === 'frost' && Math.random() < 0.6) this.spark(p.x, 0.85, p.y, spread(1.5), 1, spread(1.5), 0xc9f6ff, 2, 0.09, 0.3);
       if (p.kind === 'orb' && Math.random() < 0.6) {
         this.arc(dummy.position, tmpPoint.set(p.x + spread(0.7), 0.85 + spread(0.5), p.y + spread(0.7)), 0.4);
       }
     }
     this.commit(this.shotMesh, n);
     this.commit(this.sawMesh, saws);
+  }
+
+  /** Something burning or freezing, a few particles at a time. */
+  ailing(x: number, z: number, height: number, burning: boolean, slowed: boolean): void {
+    if (burning && Math.random() < 0.35) this.spark(x + spread(0.4), height * (0.4 + Math.random() * 0.6), z + spread(0.4), spread(0.5), 2.4, spread(0.5), Math.random() < 0.5 ? 0xff8a2b : 0xffd04a, 2.6, 0.14, 0.35);
+    if (slowed && Math.random() < 0.25) this.spark(x + spread(0.5), height * Math.random(), z + spread(0.5), spread(0.3), 0.4, spread(0.3), 0xa8f0ff, 2.4, 0.12, 0.45);
   }
 
   private commit(mesh: THREE.InstancedMesh, count: number): void {

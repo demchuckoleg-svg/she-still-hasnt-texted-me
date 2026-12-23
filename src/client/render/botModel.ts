@@ -102,9 +102,101 @@ const golemLeg = () => new PartBuilder()
   .box(0.42, 0.22, 0.54, 0, -0.5, 0.06, M.dark)
   .build();
 
+/** One round body, one big eye. The queen reuses it as her brood. */
+const miteBody = () => new PartBuilder()
+  .ball(0.3, 0, 0.38, 0, M.rust)
+  .cyl(0.1, 0.1, 0.06, 0, 0.42, 0.27, M.red, { rx: Math.PI / 2, glow: 1 }, 8)
+  .cyl(0, 0.05, 0.2, 0.12, 0.68, -0.04, M.steel, { rz: -0.4 }, 5)
+  .cyl(0, 0.05, 0.2, -0.12, 0.68, -0.04, M.steel, { rz: 0.4 }, 5)
+  .build();
+
+/** A boiler door with fists. */
+const bruteBody = () => new PartBuilder()
+  .box(1.0, 0.72, 0.62, 0, 1.0, 0, M.iron)
+  .box(1.08, 0.14, 0.7, 0, 1.38, 0, M.brass)
+  .box(0.34, 0.2, 0.3, 0, 1.5, 0.12, M.dark)
+  .box(0.26, 0.07, 0.05, 0, 1.5, 0.29, M.red, { glow: 1 })
+  .cyl(0.2, 0.2, 0.08, 0, 0.98, 0.33, M.ember, { rx: Math.PI / 2, glow: 0.7 }, 8)
+  .ring(0.21, 0.05, 0, 0.98, 0.35, M.steel)
+  .cyl(0.12, 0.14, 0.44, 0.66, 0.9, 0.1, M.steel)
+  .cyl(0.12, 0.14, 0.44, -0.66, 0.9, 0.1, M.steel)
+  .box(0.38, 0.36, 0.42, 0.68, 0.58, 0.14, M.copper)
+  .box(0.38, 0.36, 0.42, -0.68, 0.58, 0.14, M.copper)
+  .build();
+
+/** Thin, tall, all barrel and scope. */
+const sniperBody = () => new PartBuilder()
+  .cyl(0.2, 0.26, 0.5, 0, 0.82, 0, M.dark, {}, 8)
+  .box(0.3, 0.1, 0.34, 0, 1.12, 0, M.brass)
+  .cyl(0.05, 0.07, 1.2, 0.16, 0.96, 0.5, M.steel, { rx: Math.PI / 2 }, 8)
+  .cyl(0.09, 0.09, 0.1, 0.16, 0.96, 1.08, M.brass, { rx: Math.PI / 2 }, 8)
+  .cyl(0.08, 0.08, 0.3, -0.04, 1.24, 0.16, M.iron, { rx: Math.PI / 2 }, 8)
+  .cyl(0.085, 0.085, 0.04, -0.04, 1.24, 0.32, M.red, { rx: Math.PI / 2, glow: 1 }, 8)
+  .build();
+
+/** Peeks out from behind a door as wide as itself. */
+const bulwarkBody = () => new PartBuilder()
+  .cyl(0.32, 0.36, 0.56, 0, 0.78, -0.08, M.rust, {}, 8)
+  .box(0.26, 0.2, 0.24, 0, 1.16, -0.04, M.iron)
+  .box(0.2, 0.06, 0.05, 0, 1.2, 0.09, M.red, { glow: 1 })
+  .box(1.1, 0.94, 0.1, 0, 0.74, 0.48, M.steel)
+  .box(1.18, 0.1, 0.14, 0, 1.18, 0.48, M.gold)
+  .box(1.18, 0.1, 0.14, 0, 0.3, 0.48, M.gold)
+  .box(0.12, 0.84, 0.14, 0, 0.74, 0.5, M.brass)
+  .build();
+
+/** Swollen egg sac with mites glowing inside. */
+const splitterBody = () => new PartBuilder()
+  .ball(0.46, 0, 0.72, 0, M.copper)
+  .ball(0.17, 0.3, 0.86, 0.16, M.ember, { glow: 0.9 })
+  .ball(0.17, -0.28, 0.72, 0.24, M.ember, { glow: 0.9 })
+  .ball(0.17, 0.02, 1.08, -0.16, M.ember, { glow: 0.9 })
+  .ring(0.46, 0.05, 0, 0.72, 0, M.dark, { rx: Math.PI / 2 })
+  .box(0.09, 0.08, 0.06, 0.1, 0.62, 0.43, M.red, { glow: 1 })
+  .box(0.09, 0.08, 0.06, -0.1, 0.62, 0.43, M.red, { glow: 1 })
+  .build();
+
+/** The only one with a green light: shoot it first. */
+const menderBody = () => new PartBuilder()
+  .cyl(0.24, 0.3, 0.44, 0, 0.74, 0, M.iron, {}, 8)
+  .box(0.1, 0.4, 0.1, 0, 1.22, -0.12, M.steel)
+  .box(0.42, 0.13, 0.12, 0, 1.5, -0.12, 0x5dff8a, { glow: 1 })
+  .box(0.13, 0.42, 0.12, 0, 1.5, -0.12, 0x5dff8a, { glow: 1 })
+  .cyl(0.12, 0.12, 0.06, 0, 0.82, 0.28, 0x5dff8a, { rx: Math.PI / 2, glow: 0.8 }, 8)
+  .cyl(0.1, 0.1, 0.4, 0.3, 0.74, -0.06, M.brass)
+  .cyl(0.1, 0.1, 0.4, -0.3, 0.74, -0.06, M.brass)
+  .build();
+
+/** The other boss: a walking hatchery. */
+const queenBody = () => new PartBuilder()
+  .ball(0.72, 0, 1.0, -0.3, M.iron)
+  .ring(0.72, 0.07, 0, 1.0, -0.3, M.gold)
+  .ring(0.6, 0.07, 0, 1.0, -0.66, M.gold)
+  .ball(0.24, 0.46, 1.3, -0.4, M.ember, { glow: 0.9 })
+  .ball(0.24, -0.46, 1.3, -0.4, M.ember, { glow: 0.9 })
+  .ball(0.24, 0, 1.56, -0.5, M.ember, { glow: 0.9 })
+  .box(0.6, 0.5, 0.5, 0, 0.98, 0.42, M.dark)
+  .box(0.1, 0.1, 0.06, 0.18, 1.08, 0.68, M.red, { glow: 1 })
+  .box(0.1, 0.1, 0.06, -0.18, 1.08, 0.68, M.red, { glow: 1 })
+  .box(0.08, 0.08, 0.06, 0.07, 1.16, 0.68, M.red, { glow: 1 })
+  .box(0.08, 0.08, 0.06, -0.07, 1.16, 0.68, M.red, { glow: 1 })
+  .cyl(0, 0.09, 0.46, 0.22, 0.78, 0.82, M.steel, { rx: Math.PI / 2, ry: -0.25 }, 6)
+  .cyl(0, 0.09, 0.46, -0.22, 0.78, 0.82, M.steel, { rx: Math.PI / 2, ry: 0.25 }, 6)
+  .cyl(0, 0.08, 0.4, 0.2, 1.42, 0.36, M.gold, { rz: -0.5 }, 6)
+  .cyl(0, 0.08, 0.4, -0.2, 1.42, 0.36, M.gold, { rz: 0.5 }, 6)
+  .build();
+
+const BODIES: Record<BotKind, () => THREE.BufferGeometry> = {
+  chaser: chaserBody, gunner: gunnerBody, bomber: bomberBody, golem: golemBody, dummy: dummyBody, mite: miteBody, brute: bruteBody,
+  sniper: sniperBody, bulwark: bulwarkBody, splitter: splitterBody, mender: menderBody, queen: queenBody,
+};
+const HEAVY: ReadonlySet<BotKind> = new Set(['golem', 'brute', 'queen']);
+
 /** Drawn size and health bar height per kind. */
 export const BOT_LOOK: Record<BotKind, { scale: number; bar: number }> = {
   chaser: { scale: 1.4, bar: 1.6 }, gunner: { scale: 1.35, bar: 2.2 }, bomber: { scale: 1.3, bar: 2.2 }, golem: { scale: 1.3, bar: 3.2 }, dummy: { scale: 1.3, bar: 2.5 },
+  mite: { scale: 1.1, bar: 1.1 }, brute: { scale: 1.15, bar: 2.4 }, sniper: { scale: 1.35, bar: 2.3 }, bulwark: { scale: 1.2, bar: 2.1 },
+  splitter: { scale: 1.25, bar: 2 }, mender: { scale: 1.3, bar: 2.7 }, queen: { scale: 1.45, bar: 3.2 },
 };
 
 const cache = new Map<string, THREE.BufferGeometry>();
@@ -134,12 +226,13 @@ export class BotModel {
         this.legs.push(leg);
       }
     } else {
-      const body = kind === 'gunner' ? gunnerBody : kind === 'bomber' ? bomberBody : kind === 'dummy' ? dummyBody : golemBody;
-      this.body = this.mesh(geo(`${kind}:body`, body), this.root);
-      const hip = kind === 'golem' ? 0.34 : 0.2;
+      this.body = this.mesh(geo(`${kind}:body`, BODIES[kind]), this.root);
+      const heavy = HEAVY.has(kind);
+      const hip = heavy ? 0.34 : kind === 'mite' ? 0.13 : 0.2;
       if (kind !== 'dummy') for (const x of [hip, -hip]) {
-        const leg = this.mesh(kind === 'golem' ? geo('golem:leg', golemLeg) : geo('gl', gunnerLeg), this.root);
-        leg.position.set(x, kind === 'golem' ? 0.62 : 0.5, 0);
+        const leg = this.mesh(heavy ? geo('golem:leg', golemLeg) : geo('gl', gunnerLeg), this.root);
+        leg.position.set(x, heavy ? 0.62 : kind === 'mite' ? 0.24 : 0.5, 0);
+        if (kind === 'mite') leg.scale.setScalar(0.5);
         this.legs.push(leg);
       }
     }
@@ -180,6 +273,7 @@ export class BotModel {
     }
 
     // Drops in from above, then crouches back and glows before it strikes.
+    // Hatched ones have so little time left that they just hop.
     this.root.position.y = bot.state === 'spawn' ? (bot.timer / SPAWN_TIME) ** 2 * 9 : 0;
     const charging = bot.state === 'windup';
     // A bomber about to blow swells up.

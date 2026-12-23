@@ -5,8 +5,9 @@ import {
   type ClientMessage, type LobbySeat, type MatchView, type PrivateView, type ServerMessage,
 } from '../shared/net/protocol';
 import { AiPilot } from '../shared/sim/aiPilot';
+import { UPGRADE_TARGETS } from '../shared/sim/draft';
 import type { Arena } from '../shared/sim/arena';
-import { DEFAULT_SETTINGS, Match, PRICES, type MatchPlayer, type MatchSettings } from '../shared/sim/match';
+import { DEFAULT_SETTINGS, Match, type MatchPlayer, type MatchSettings } from '../shared/sim/match';
 import { Rng } from '../shared/sim/rng';
 import { IDLE_INPUT, TICK_RATE, type InputCmd } from '../shared/sim/types';
 import { Replicator } from './replicator';
@@ -204,6 +205,9 @@ export class Room {
       case 'reroll': this.match?.reroll(slot); break;
       case 'buyPart': this.match?.buyPart(slot); break;
       case 'buyLife': this.match?.buyLife(slot); break;
+      case 'upgrade':
+        if (UPGRADE_TARGETS.includes(m.target)) this.match?.upgrade(slot, m.target);
+        break;
       case 'bet': this.match?.bet(slot, m.on, m.amount); break;
       case 'again':
         if (isHost && this.match?.phase === 'podium') this.backToLobby();
@@ -305,12 +309,16 @@ export class Room {
       return { ...IDLE_INPUT, aim: p.robot!.aim };
     }
     const d = match.duel;
-    const wantsLife = match.mode !== 'ffa' && !p.boughtLife && p.lives <= 2 && p.scrap >= PRICES.extraLife;
+    const wantsLife = match.mode !== 'ffa' && !p.boughtLife && p.lives <= 2 && p.scrap >= match.lifeCost(p);
     const wantsBet = d && !p.bet && s.slot !== d.a && s.slot !== d.b && p.scrap > 10 && s.slot % 3 !== 0;
     const hurry = match.phase === 'workshop' && match.remaining < 4 * TICK_RATE;
-    const kind = hurry ? 'gate' : wantsLife ? 'life' : wantsBet ? 'bookie' : 'gate';
+    const upgrade = UPGRADE_TARGETS.find((t) => (match.upgradeCost(p, t) ?? Infinity) <= p.scrap);
+    const wantsPart = p.scrap >= match.partCost(p);
+    const kind = hurry ? 'gate' : wantsLife || (upgrade !== undefined && !wantsBet) ? 'forge' : wantsBet ? 'bookie' : wantsPart ? 'parts' : 'gate';
     if (wantsLife) match.buyLife(s.slot);
     else if (wantsBet) match.bet(s.slot, s.slot % 2 ? d.a : d.b, Math.max(1, Math.floor(p.scrap / 4)));
+    else if (upgrade !== undefined) match.upgrade(s.slot, upgrade);
+    else if (wantsPart) match.buyPart(s.slot);
     const at = HUB.stations!.find((o) => o.kind === kind)!;
     // Spread out instead of piling onto one spot.
     return s.ai!.goTo(p.arena!, p.robot!, { x: at.x + ((s.slot % 4) - 1.5) * 0.7, y: at.y + (s.slot > 3 ? 0.6 : -0.3) });
@@ -339,7 +347,7 @@ export class Room {
     this.sentRevision = m.revision;
     const betsOpen = m.phase === 'workshop';
     const view: MatchView = {
-      mode: m.mode, phase: m.phase, wave: m.wave, round: m.round, winsNeeded: m.settings.wins,
+      mode: m.mode, phase: m.phase, wave: m.wave, theme: m.theme, nextTheme: m.nextTheme, round: m.round, winsNeeded: m.settings.wins,
       left: Number.isFinite(m.remaining) ? (m.remaining / TICK_RATE) * 1000 : null,
       ffaNext: m.ffaNext, duel: m.duel, result: m.result, winner: m.winner,
       players: m.players.map((p) => ({
@@ -354,7 +362,8 @@ export class Room {
       const p = m.player(s.slot);
       if (!p || !s.conn) continue;
       const you: PrivateView = {
-        offers: p.offers, picksLeft: p.picksLeft, rerollCost: m.rerollCost(p), boughtLife: p.boughtLife, bet: p.bet, maxBet: m.maxBet(p),
+        offers: p.offers, picksLeft: p.picksLeft, rerollCost: m.rerollCost(p), partCost: m.partCost(p), lifeCost: m.lifeCost(p),
+        upgradeCosts: [m.upgradeCost(p, 'weapon'), m.upgradeCost(p, 0), m.upgradeCost(p, 1)], boughtLife: p.boughtLife, bet: p.bet, maxBet: m.maxBet(p),
       };
       const players = view.players.map((v) => (v.slot === s.slot ? { ...v, scrap: p.scrap } : v));
       this.sendTo(s, { t: 'match', match: { ...view, players }, you });

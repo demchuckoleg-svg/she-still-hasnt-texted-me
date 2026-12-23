@@ -107,10 +107,14 @@ export class AiPilot {
 
   private wantsModule(id: ModuleId | undefined, dist: number, sees: boolean, threatened: boolean, me: Robot): boolean {
     if (id === 'dash') return threatened && this.rng.next() < 0.12;
+    if (id === 'refill') return me.charges === 0 && dist < 9;
     if (!id || this.rng.next() > 0.08) return false;
     if (id === 'repair') return me.hp < me.maxHp * 0.6;
     if (id === 'mine') return dist < 6;
+    if (id === 'thunder') return dist < 10;
+    if (id === 'drain' || id === 'magnet') return dist < 6;
     if (!sees) return false;
+    if (id === 'cryo' || id === 'nova' || id === 'blades' || id === 'ram') return dist < 4;
     if (id === 'tesla') return dist < 3;
     if (id === 'hook') return dist > 3 && dist < 8;
     if (id === 'shield') return dist < 5;

@@ -1,10 +1,11 @@
 import type { ChassisId, Loadout } from '../data/parts';
-import type { Offer } from '../sim/draft';
+import type { ThemeId } from '../data/waves';
+import type { Offer, UpgradeTarget } from '../sim/draft';
 import type { Bet, Duel, MatchSettings, Mode, PhaseKind, RoundResult } from '../sim/match';
 import { PROJECTILE_KINDS, type InputCmd, type PilotState, type SimEvent } from '../sim/types';
 import { Reader, Writer, readAll, writeAll, type Fields, type RecordOf } from './schema';
 
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
 export const MAX_PLAYERS = 8;
 export const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 export const CODE_LENGTH = 4;
@@ -21,17 +22,19 @@ export const NO_STEAM = 65535;
 /** Your own robot at full precision, so replayed prediction lands exactly where the server did. */
 export const SELF = {
   x: 'f32', y: 'f32', vx: 'f32', vy: 'f32', dashTimer: 'f32', dashX: 'f32', dashY: 'f32',
-  stun: 'f32', kx: 'f32', ky: 'f32', charges: 'u8', reloadTimer: 'f32', fireTimer: 'f32', fireBuffer: 'f32', boost: 'f32',
+  stun: 'f32', kx: 'f32', ky: 'f32', charges: 'u8', reloadTimer: 'f32', fireTimer: 'f32', fireBuffer: 'f32', slow: 'f32', boost: 'f32',
   cdA: 'f32', cdB: 'f32',
 } as const satisfies Record<keyof PilotState, Fields[string]>;
 
 export const ROBOT = {
   slot: 'u8', x: 'pos', y: 'pos', vx: 'vel', vy: 'vel', aim: 'angle', hp: 'hp', maxHp: 'hp', shield: 'hp', flags: 'u8',
 } as const satisfies Fields;
-export const RobotFlag = { ALIVE: 1, DASHING: 2, STUNNED: 4, BOOSTED: 8 } as const;
+export const RobotFlag = { ALIVE: 1, DASHING: 2, STUNNED: 4, BOOSTED: 8, SLOWED: 16, BURNING: 32 } as const;
 export const BOT = {
-  kind: 'u8', x: 'pos', y: 'pos', vx: 'vel', vy: 'vel', aim: 'angle', hp: 'hp', maxHp: 'hp', state: 'u8', timer: 'time',
+  kind: 'u8', x: 'pos', y: 'pos', vx: 'vel', vy: 'vel', aim: 'angle', hp: 'hp', maxHp: 'hp', state: 'u8', timer: 'time', ailing: 'u8',
 } as const satisfies Fields;
+/** Bits of a bot's `ailing`. */
+export const Ailing = { SLOWED: 1, BURNING: 2 } as const;
 export const TURRET = { slot: 'u8', x: 'pos', y: 'pos', aim: 'angle', hp: 'hp' } as const satisfies Fields;
 export const MINE = { slot: 'u8', x: 'pos', y: 'pos', armed: 'u8' } as const satisfies Fields;
 /** Straight-line flight is worked out by the client from its last turning point. */
@@ -140,6 +143,8 @@ export interface MatchView {
   /** Milliseconds left when this was sent; null means until someone acts. */
   left: number | null;
   wave: number;
+  theme: ThemeId;
+  nextTheme: ThemeId;
   round: number;
   winsNeeded: number;
   players: PublicPlayer[];
@@ -155,6 +160,10 @@ export interface PrivateView {
   offers: Offer[];
   picksLeft: number;
   rerollCost: number;
+  partCost: number;
+  lifeCost: number;
+  /** Price of a level on your weapon and each ability; null when it can't be improved. */
+  upgradeCosts: [number | null, number | null, number | null];
   boughtLife: boolean;
   bet: Bet | null;
   maxBet: number;
@@ -182,6 +191,7 @@ export type ClientMessage =
   | { t: 'reroll' }
   | { t: 'buyPart' }
   | { t: 'buyLife' }
+  | { t: 'upgrade'; target: UpgradeTarget }
   | { t: 'bet'; on: number; amount: number }
   | { t: 'again' }
   | { t: 'leave' }

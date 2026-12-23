@@ -1,5 +1,5 @@
 import {
-  BOT, HEADER, HeaderFlag, MINE, NO_STEAM, ROBOT, RobotFlag, SELF, SHOT, TURRET, writeEvents,
+  Ailing, BOT, HEADER, HeaderFlag, MINE, NO_STEAM, ROBOT, RobotFlag, SELF, SHOT, TURRET, writeEvents,
 } from '../shared/net/protocol';
 import { BOT_KINDS } from '../shared/data/bots';
 import { MAPS } from '../shared/data/maps';
@@ -65,11 +65,16 @@ export class Replicator {
       id: r.id,
       row: {
         slot: r.slot, x: r.x, y: r.y, vx: r.vx + r.kx, vy: r.vy + r.ky, aim: r.aim, hp: r.hp, maxHp: r.maxHp, shield: r.shield,
-        flags: (r.alive ? RobotFlag.ALIVE : 0) | (r.dashTimer > 0 ? RobotFlag.DASHING : 0) | (r.stun > 0 ? RobotFlag.STUNNED : 0) | (r.boost > 0 ? RobotFlag.BOOSTED : 0),
+        flags: (r.alive ? RobotFlag.ALIVE : 0) | (r.dashTimer > 0 ? RobotFlag.DASHING : 0) | (r.stun > 0 ? RobotFlag.STUNNED : 0) | (r.boost > 0 ? RobotFlag.BOOSTED : 0)
+          | (r.slow > 0 ? RobotFlag.SLOWED : 0) | (r.burnTime > 0 ? RobotFlag.BURNING : 0),
       },
     })));
     this.bots.write(w, arena.bots.map((b) => ({
-      id: b.id, row: { ...b, kind: BOT_KINDS.indexOf(b.kind), state: BOT_STATES.indexOf(b.state) },
+      id: b.id,
+      row: {
+        ...b, kind: BOT_KINDS.indexOf(b.kind), state: BOT_STATES.indexOf(b.state),
+        ailing: (b.slow > 0 ? Ailing.SLOWED : 0) | (b.burnTime > 0 ? Ailing.BURNING : 0),
+      },
     })));
     this.turrets.write(w, arena.turrets.map((t) => ({ id: t.id, row: t })));
     this.mines.write(w, arena.mines.map((m) => ({ id: m.id, row: { slot: m.slot, x: m.x, y: m.y, armed: m.arming > 0 ? 0 : 1 } })));

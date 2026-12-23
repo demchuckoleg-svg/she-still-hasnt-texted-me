@@ -200,7 +200,7 @@ function buildStall(b: PartBuilder, blk: Block, color: number): void {
   b.cyl(0.1, 0.13, 0.3, cx + blk.w * 0.33, 1.02, cz, METAL.copper);
 }
 
-export const STATION_COLOR: Record<StationKind, number> = { parts: 0xffb03a, life: 0x5dff8a, bookie: 0xc06bff, gate: 0x4ff2ff };
+export const STATION_COLOR: Record<StationKind, number> = { parts: 0xffb03a, forge: 0x5dff8a, bookie: 0xc06bff, gate: 0x4ff2ff };
 
 function buildWalls(b: PartBuilder, map: ArenaMap): void {
   const { width: w, height: h } = map;

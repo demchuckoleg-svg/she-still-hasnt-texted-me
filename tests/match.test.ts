@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { HUB, type StationKind } from '../src/shared/data/maps';
-import { starterLoadout, type ChassisId } from '../src/shared/data/parts';
+import { BOTS, isBoss } from '../src/shared/data/bots';
+import { cogMax, COGS, computeStats, MAX_LEVEL, MODULE_IDS, starterLoadout, TIERS, tierOf, type ChassisId } from '../src/shared/data/parts';
+import { isBossWave, lineUp, THEMES, WaveDeck, type ThemeId } from '../src/shared/data/waves';
 import { AiPilot } from '../src/shared/sim/aiPilot';
-import { applyOffer, rollOffers } from '../src/shared/sim/draft';
-import { DEFAULT_SETTINGS, isBossWave, Match, modeFor, PRICES, wavesBeforeFfa, type MatchSettings } from '../src/shared/sim/match';
+import { applyOffer, applyUpgrade, rollOffers, rollQuality, upgradeLevel } from '../src/shared/sim/draft';
+import { DEFAULT_SETTINGS, Match, modeFor, PRICES, wavesBeforeFfa, type MatchSettings } from '../src/shared/sim/match';
 import { Rng } from '../src/shared/sim/rng';
 import { IDLE_INPUT, type InputCmd } from '../src/shared/sim/types';
 
@@ -164,7 +166,7 @@ test('only one extra life can be bought', () => {
   const p = m.player(0)!;
   p.scrap = PRICES.extraLife * 3;
   assert.equal(m.buyLife(0), false, 'only at the stall');
-  visit(m, 0, 'life');
+  visit(m, 0, 'forge');
   assert.ok(m.buyLife(0));
   assert.equal(m.buyLife(0), false);
   assert.equal(p.lives, 4);
@@ -212,8 +214,8 @@ test('the boss waits for wave 10, and failing to kill it in time costs a life', 
   for (let i = 0; m.phase === 'wave'; i++) {
     for (const p of m.players) p.robot!.hp = p.robot!.maxHp;
     if (i === 200) {
-      assert.ok(m.players.every((p) => p.arena!.bots.some((b) => b.kind === 'golem')));
-      slayer.arena!.damageBot(slayer.arena!.bots.find((b) => b.kind === 'golem')!, 1e6, 0, slayer.robot);
+      assert.ok(m.players.every((p) => p.arena!.bots.some((b) => isBoss(b.kind))));
+      slayer.arena!.damageBot(slayer.arena!.bots.find((b) => isBoss(b.kind))!, 1e6, 0, slayer.robot);
     }
     m.step(new Map());
   }
@@ -287,4 +289,126 @@ test('everyone on the gate starts the next round early', () => {
   let ticks = 0;
   for (; m.phase === 'workshop'; ticks++) m.step(new Map());
   assert.ok(ticks < 30 * 4, `took ${ticks} ticks`);
+});
+
+test('each extra part costs more than the last, for the whole match', () => {
+  const m = make(2);
+  skipTo(m, 'workshop');
+  const p = m.player(0)!;
+  p.scrap = 5000;
+  m.pick(0, 0);
+  p.loadout.cogs = {};
+  const paid: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    visit(m, 0, 'parts');
+    const before = p.scrap;
+    assert.ok(m.buyPart(0));
+    paid.push(before - p.scrap);
+    m.pick(0, 0);
+    p.loadout.cogs = {};
+  }
+  assert.deepEqual(paid, [60, 95, 155, 245]);
+});
+
+test('the green stall upgrades what you wear in every mode, for more each level', () => {
+  for (const n of [2, 5]) {
+    const m = make(n);
+    skipTo(m, 'workshop');
+    const p = m.player(0)!;
+    p.scrap = 5000;
+    p.loadout = { ...starterLoadout('scout'), modules: [{ id: 'dash', level: 1 }, null] };
+    visit(m, 0, 'forge');
+    assert.equal(m.upgrade(0, 'weapon'), false, 'choose your part first');
+    p.picksLeft = 0;
+    assert.equal(m.upgrade(0, 1), false, 'nothing in that slot');
+    const damage = p.robot!.stats.damage;
+    const paid: number[] = [];
+    while (m.upgradeCost(p, 'weapon') !== null) {
+      const before = p.scrap;
+      assert.ok(m.upgrade(0, 'weapon'));
+      paid.push(before - p.scrap);
+    }
+    assert.deepEqual(paid, [60, 90, 135, 205]);
+    assert.equal(p.loadout.weaponLevel, MAX_LEVEL);
+    assert.equal(m.upgrade(0, 'weapon'), false, 'already at the top');
+    assert.ok(p.robot!.stats.damage > damage, 'the robot in the hub wears it at once');
+    assert.ok(m.upgrade(0, 0));
+    visit(m, 0, 'parts');
+    assert.equal(m.upgrade(0, 0), false, 'only at the stall');
+    p.scrap = 10;
+    visit(m, 0, 'forge');
+    assert.equal(m.upgrade(0, 0), false, 'not for free');
+  }
+});
+
+test('part strength is rolled within its tier, and decides what the part does', () => {
+  const rng = new Rng(3);
+  const seen = new Set<number>();
+  for (let i = 0; i < 2000; i++) {
+    const q = rollQuality(rng);
+    const t = TIERS[tierOf(q)];
+    assert.ok(q >= t.min && q <= t.max, `${q} is not ${t.name}`);
+    seen.add(tierOf(q));
+  }
+  assert.equal(seen.size, TIERS.length);
+  const base = starterLoadout('automaton');
+  const hp = (q: number) => computeStats(applyOffer(base, { kind: 'cog', id: 'plating', level: 1, q })).maxHp;
+  assert.ok(hp(2) > hp(1) && hp(1) > hp(0.75) && hp(0.75) > computeStats(base).maxHp);
+  const hit = (q: number) => computeStats(applyOffer(base, { kind: 'weapon', id: 'rivet', level: 2, q })).damage;
+  assert.ok(hit(1.5) > hit(0.8));
+});
+
+test('offers respect every limit, and swapping keeps your upgrades', () => {
+  const rng = new Rng(21);
+  for (let run = 0; run < 60; run++) {
+    let l = starterLoadout('boiler');
+    for (let i = 0; i < 120; i++) {
+      const offers = rollOffers(l, rng, i === 0);
+      if (!offers.length) break;
+      l = applyOffer(l, rng.pick(offers));
+      assert.ok(l.weaponLevel <= MAX_LEVEL && l.modules.every((m) => !m || m.level <= MAX_LEVEL));
+      for (const [id, rolls] of Object.entries(l.cogs)) assert.ok(rolls.length <= cogMax(id as keyof typeof COGS));
+      const s = computeStats(l);
+      for (const v of Object.values(s)) if (typeof v === 'number') assert.ok(Number.isFinite(v) && v >= 0);
+      assert.ok(s.armor > 0.5);
+    }
+  }
+  const strong = applyUpgrade(applyUpgrade(starterLoadout('scout'), 'weapon'), 'weapon');
+  const swapped = applyOffer(strong, { kind: 'weapon', id: 'lance', level: 3, q: 0.8 });
+  assert.equal(swapped.weaponBonus, strong.weaponBonus);
+  assert.equal(upgradeLevel(swapped, 0), null);
+  assert.ok(MODULE_IDS.length >= 19);
+});
+
+test('themed waves differ in size, not in strength, and none repeats until all were seen', () => {
+  const line = (t: ThemeId, wave: number) => lineUp(t, wave, new Rng(1));
+  assert.ok(line('swarm', 6).length >= 4 * line('titans', 6).length);
+  assert.ok(line('titans', 6).every((k) => BOTS[k].hp > 4 * BOTS.chaser.hp));
+  assert.ok(line('swarm', 6).filter((k) => BOTS[k].hp <= 10).length > 20);
+  for (const t of Object.keys(THEMES) as ThemeId[]) {
+    const cost = line(t, 8).reduce((n, k) => n + BOTS[k].cost, 0);
+    const low = THEMES[t].boss ? 8 : 15;
+    assert.ok(cost > low && cost < 25, `${t} is worth ${cost}`);
+  }
+  assert.ok(!line('mixed', 1).includes('bomber'));
+  const deck = new WaveDeck(new Rng(4));
+  const special: ThemeId[] = [];
+  for (let w = 1; special.length < 7; w++) {
+    const t = deck.theme(w);
+    assert.equal(!!THEMES[t].boss, isBossWave(w));
+    if (w < 3) assert.equal(t, 'mixed');
+    if (t !== 'mixed' && !isBossWave(w)) special.push(t);
+  }
+  assert.equal(new Set(special).size, 7);
+});
+
+test('the wave that was announced is the wave that comes, the same for everyone', () => {
+  const m = make(3);
+  for (let i = 0; i < 4; i++) {
+    const { nextTheme } = m;
+    skipTo(m, 'workshop');
+    skipTo(m, 'wave');
+    if (m.wave === i + 2) assert.equal(m.theme, nextTheme);
+    assert.equal(new Set(m.players.map((p) => m.botsLeft(p.arena!))).size, 1);
+  }
 });

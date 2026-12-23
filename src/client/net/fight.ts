@@ -275,9 +275,10 @@ export class Fight {
         return false;
       };
       if (g.confirmed !== null && !latest.shots.has(g.confirmed)) return end();
-      if (Math.hypot(g.vx, g.vy) * g.age > g.range) return end();
-      // Bouncing shots hand over to the server's path at the first wall.
-      if (solidAt(this.map, x, y)) return g.kind === 'saw' ? false : end();
+      // Bouncing and returning shots hand over to the server's path once they turn.
+      const turns = g.kind === 'saw' || g.kind === 'disc';
+      if (Math.hypot(g.vx, g.vy) * g.age > g.range) return g.kind === 'disc' ? false : end();
+      if (solidAt(this.map, x, y)) return turns ? false : end();
       const touches = (e: { x: number; y: number }, r: number) => Math.hypot(e.x - x, e.y - y) < r;
       if (!this.stats?.pierce) {
         for (const e of bots.values()) if (e.state !== 0 && touches(e, 0.7)) return end();

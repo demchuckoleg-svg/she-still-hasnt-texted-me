@@ -89,14 +89,16 @@ export class Overlay {
   sign(x: number, z: number, name: string, color: string, boxes: readonly DOMRect[]): void {
     const p = this.pipe.project(x, 0, z);
     const half = name.length * 6 + 6;
-    let { x: at } = p;
+    let { x: at, y } = p;
     // Stalls that are off the screen stay off it.
     const seen = p.x > 0 && p.x < window.innerWidth;
     for (const b of boxes) {
-      if (!seen || at + half < b.left || at - half > b.right || p.y + 8 < b.top || p.y - 20 > b.bottom) continue;
-      at = b.left + b.right < window.innerWidth ? b.right + half : b.left - half;
+      if (!seen || at + half < b.left || at - half > b.right || y + 8 < b.top || y - 20 > b.bottom) continue;
+      // Under the headline in the middle, beside the boxes in the corners.
+      if (b.left > 40 + window.innerWidth * 0.15 && b.right < window.innerWidth * 0.85) y = b.bottom + 24;
+      else at = b.left + b.right < window.innerWidth ? b.right + half : b.left - half;
     }
-    this.text(name, at, p.y, 24, color);
+    this.text(name, at, y, 24, color);
   }
 
   /** `own` adds your charge pips. */
@@ -124,12 +126,24 @@ export class Overlay {
     }
   }
 
+  /** Where a sniper is about to shoot. Brightens as the shot comes closer. */
+  laser(x: number, z: number, angle: number, length: number, near: number): void {
+    const from = this.pipe.project(x, 0.8, z);
+    const to = this.pipe.project(x + Math.cos(angle) * length, 0.8, z + Math.sin(angle) * length);
+    this.g.strokeStyle = `rgba(255,59,31,${0.25 + 0.65 * near})`;
+    this.g.lineWidth = 1.5 + near * 2.5;
+    this.g.beginPath();
+    this.g.moveTo(from.x, from.y);
+    this.g.lineTo(to.x, to.y);
+    this.g.stroke();
+  }
+
   /** Wide bar across the top while the boss lives. */
-  bossBar(frac: number, angry: boolean): void {
+  bossBar(name: string, frac: number, angry: boolean): void {
     const w = Math.min(420, window.innerWidth * 0.4);
     const x = window.innerWidth / 2 - w / 2;
     this.bar(x, 104, w, 12, frac, angry ? '#ff3b1f' : '#ff8a2b');
-    this.text(angry ? 'FURNACE GOLEM  furious' : 'FURNACE GOLEM', window.innerWidth / 2, 98, 20, '#ffd9b0');
+    this.text(angry ? `${name}  furious` : name, window.innerWidth / 2, 98, 20, '#ffd9b0');
   }
 
   botBar(x: number, z: number, frac: number, height: number): void {

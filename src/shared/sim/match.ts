@@ -1,8 +1,9 @@
-import { BOSS_EVERY, type BotKind } from '../data/bots';
+import { isBoss, type BotKind } from '../data/bots';
 import { FOUNDRY, HUB, stationAt, type ArenaMap, type StationKind } from '../data/maps';
-import { buildPower, computeStats, starterLoadout, type ChassisId, type Loadout } from '../data/parts';
+import { buildPower, cogValue, computeStats, starterLoadout, type ChassisId, type Loadout } from '../data/parts';
+import { isBossWave, lineUp, WaveDeck, type ThemeId } from '../data/waves';
 import { Arena } from './arena';
-import { applyOffer, rollOffers, type Offer } from './draft';
+import { applyOffer, applyUpgrade, rollOffers, upgradeLevel, type Offer, type UpgradeTarget } from './draft';
 import { Rng } from './rng';
 import { DT, TICK_RATE, type InputCmd, type Robot } from './types';
 
@@ -15,7 +16,18 @@ export const TIMING = {
   results: secs(4.5), waveOutro: secs(1.3), deathView: secs(1.6),
 };
 
-export const PRICES = { reroll: 10, extraPart: 60, extraLife: 120 };
+export const PRICES = { reroll: 10, extraPart: 60, extraLife: 120, upgrade: 60 };
+/** Each extra part costs this much more than your last one, for the whole match. */
+export const PART_RAMP = 1.6;
+/** Each level costs this much more than the one before. */
+export const UPGRADE_RAMP = 1.5;
+const MAX_DISCOUNT = 0.4;
+const MAX_INTEREST = 30;
+/** More than this at once is noise. The rest wait outside until there is room. */
+const MAX_BOTS = 34;
+const SPAWN_EVERY = 1.1;
+/** Every line-up has arrived after about this many clumps. */
+const CLUMPS = 14;
 export const START_LIVES = 3;
 const FAVOURITE_GAP = 2;
 
@@ -39,10 +51,6 @@ export function wavesBeforeFfa(ffaIndex: number, setting: number): number {
   return setting > 0 ? setting : ffaIndex < 4 ? 3 : ffaIndex < 8 ? 2 : 1;
 }
 
-export function isBossWave(wave: number): boolean {
-  return wave > 0 && wave % BOSS_EVERY === 0;
-}
-
 export const BOSS_BOUNTY = 60;
 
 export type PhaseKind = 'wave' | 'workshop' | 'ffa' | 'duel' | 'results' | 'podium';
@@ -63,6 +71,7 @@ export interface MatchPlayer {
   picksLeft: number;
   bonusPicks: number;
   rerolls: number;
+  partsBought: number;
   bet: Bet | null;
   arena: Arena | null;
   robot: Robot | null;
@@ -110,13 +119,18 @@ export class Match {
   /** Bumps whenever anything players see outside the fight changes. */
   revision = 0;
   wave = 0;
+  theme: ThemeId = 'mixed';
+  /** Known one wave ahead, so the hub can warn everyone. */
+  nextTheme: ThemeId;
   round = 0;
   duel: Duel | null = null;
   result: RoundResult | null = null;
   winner = -1;
   private readonly rng: Rng;
   private wavesLeft = 0;
-  private toSpawn = new Map<Arena, number>();
+  private readonly deck: WaveDeck;
+  private toSpawn = new Map<Arena, BotKind[]>();
+  private clump = 2;
   private spawnTimer = new Map<Arena, number>();
   private outCount = 0;
   private lastPair = '';
@@ -129,11 +143,13 @@ export class Match {
     seed: number,
   ) {
     this.rng = new Rng(seed);
+    this.deck = new WaveDeck(new Rng(seed ^ 0x5bd1e995));
+    this.nextTheme = this.deck.theme(1);
     this.mode = modeFor(entrants.length);
     this.players = entrants.map((e) => ({
       slot: e.slot, name: e.name, loadout: starterLoadout(e.chassis), scrap: 0, wins: 0,
       lives: this.mode === 'ffa' ? 0 : START_LIVES, boughtLife: false, out: false, outAt: 0, duels: 0,
-      offers: [], picksLeft: 0, bonusPicks: 0, rerolls: 0, bet: null, arena: null, robot: null,
+      offers: [], picksLeft: 0, bonusPicks: 0, rerolls: 0, partsBought: 0, bet: null, arena: null, robot: null,
       inHub: false, ready: false, away: false, waveOver: 0,
     }));
     this.wavesLeft = wavesBeforeFfa(0, settings.waves);
@@ -163,7 +179,7 @@ export class Match {
   }
 
   botsLeft(arena: Arena): number {
-    return arena.bots.length + (this.toSpawn.get(arena) ?? 0);
+    return arena.bots.length + (this.toSpawn.get(arena)?.length ?? 0);
   }
 
   private isCleared(arena: Arena): boolean {
@@ -204,25 +220,18 @@ export class Match {
     this.hub.frozen = false;
     this.hub.peaceful = true;
     for (const [x, y] of HUB.dummies!) this.hub.spawnBot('dummy', x, y).state = 'move';
-    // Everyone faces the same wave: same size, same strength.
+    this.theme = this.nextTheme;
+    this.nextTheme = this.deck.theme(this.wave + 1);
+    // Everyone faces the same wave: same bots, same order, same strength.
+    const line = lineUp(this.theme, this.wave, this.rng);
+    this.clump = Math.max(2, Math.ceil(line.length / CLUMPS));
     for (const p of this.active) {
       p.arena = this.newArena();
       p.robot = p.arena.addRobot(p.slot, computeStats(p.loadout), this.map.width / 2, this.map.height / 2);
-      this.toSpawn.set(p.arena, this.waveSize());
+      this.toSpawn.set(p.arena, [...line]);
       this.spawnTimer.set(p.arena, 0);
     }
     this.begin('wave', TIMING.waveCountdown + (isBossWave(this.wave) ? TIMING.bossWave : TIMING.wave));
-  }
-
-  private waveSize(): number {
-    return Math.min(38, 5 + this.wave * 2);
-  }
-
-  private pickBot(a: Arena, leads: boolean): BotKind {
-    if (leads && isBossWave(this.wave)) return 'golem';
-    const roll = a.rng.next();
-    if (this.wave > 1 && roll < 0.18) return 'bomber';
-    return roll < 0.7 ? 'chaser' : 'gunner';
   }
 
   private runWave(): void {
@@ -243,19 +252,17 @@ export class Match {
   }
 
   private feedWave(p: MatchPlayer, a: Arena): void {
-    const left = this.toSpawn.get(a) ?? 0;
+    const waiting = this.toSpawn.get(a) ?? [];
     const timer = (this.spawnTimer.get(a) ?? 0) - DT;
     this.spawnTimer.set(a, timer);
-    if (left <= 0 || timer > 0 || !p.robot!.alive) return;
+    const room = MAX_BOTS - a.bots.length;
+    if (!waiting.length || room <= 0 || timer > 0 || !p.robot!.alive) return;
     // Big waves arrive in clumps, so every wave has finished spawning well before time runs out.
-    const clump = Math.min(left, this.wave > 6 ? 3 : 2);
-    const first = left === this.waveSize();
-    for (let i = 0; i < clump; i++) {
+    for (const kind of waiting.splice(0, Math.min(room, this.clump))) {
       const at = a.findSpawnPoint(6);
-      a.spawnBot(this.pickBot(a, first && i === 0), at.x, at.y, 1 + 0.13 * (this.wave - 1), 1 + 0.08 * (this.wave - 1));
+      a.spawnBot(kind, at.x, at.y, 1 + 0.15 * (this.wave - 1), 1 + 0.08 * (this.wave - 1));
     }
-    this.toSpawn.set(a, left - clump);
-    this.spawnTimer.set(a, 1.1);
+    this.spawnTimer.set(a, SPAWN_EVERY);
   }
 
   /** Pays out, takes lives, and moves these players to the hub. */
@@ -264,9 +271,9 @@ export class Match {
     for (const p of done) {
       const r = p.robot!;
       // Running out of time with the boss still standing counts as a loss.
-      const beaten = !r.alive || p.arena!.bots.some((b) => b.kind === 'golem');
-      const earned = r.kills * 2 + (beaten ? 5 : this.isCleared(p.arena!) ? 30 : 15);
-      p.scrap += Math.round(earned * (1 + 0.25 * (p.loadout.cogs.scavenger ?? 0)));
+      const beaten = !r.alive || p.arena!.bots.some((b) => isBoss(b.kind));
+      const earned = r.loot * 2 + (beaten ? 5 : this.isCleared(p.arena!) ? 30 : 15);
+      p.scrap += Math.round(earned * (1 + cogValue(p.loadout, 'scavenger')) + Math.min(MAX_INTEREST, p.scrap * cogValue(p.loadout, 'investor')));
       if (!beaten && isBossWave(this.wave)) {
         p.scrap += BOSS_BOUNTY;
         p.bonusPicks++;
@@ -381,8 +388,26 @@ export class Match {
     return true;
   }
 
+  private price(p: MatchPlayer, base: number): number {
+    return Math.round(Math.round(base / 5) * 5 * (1 - Math.min(MAX_DISCOUNT, cogValue(p.loadout, 'bargain'))));
+  }
+
   rerollCost(p: MatchPlayer): number {
-    return PRICES.reroll * (p.rerolls + 1);
+    return this.price(p, PRICES.reroll * (p.rerolls + 1));
+  }
+
+  partCost(p: MatchPlayer): number {
+    return this.price(p, PRICES.extraPart * PART_RAMP ** p.partsBought);
+  }
+
+  lifeCost(p: MatchPlayer): number {
+    return this.price(p, PRICES.extraLife);
+  }
+
+  /** Null when there is nothing there to improve. */
+  upgradeCost(p: MatchPlayer, target: UpgradeTarget): number | null {
+    const level = upgradeLevel(p.loadout, target);
+    return level === null ? null : this.price(p, PRICES.upgrade * UPGRADE_RAMP ** (level - 1));
   }
 
   reroll(slot: number): boolean {
@@ -396,7 +421,8 @@ export class Match {
   buyPart(slot: number): boolean {
     const p = this.shopper(slot);
     // Too late to choose, or already choosing.
-    if (!p || p.picksLeft > 0 || !this.atStation(p, 'parts') || (this.phase === 'workshop' && this.remaining < secs(1.5)) || !this.pay(p, PRICES.extraPart)) return false;
+    if (!p || p.picksLeft > 0 || !this.atStation(p, 'parts') || (this.phase === 'workshop' && this.remaining < secs(1.5)) || !this.pay(p, this.partCost(p))) return false;
+    p.partsBought++;
     p.picksLeft = 1;
     p.offers = rollOffers(p.loadout, this.rng, false);
     return true;
@@ -404,9 +430,20 @@ export class Match {
 
   buyLife(slot: number): boolean {
     const p = this.shopper(slot);
-    if (!p || this.mode === 'ffa' || p.boughtLife || !this.atStation(p, 'life') || !this.pay(p, PRICES.extraLife)) return false;
+    if (!p || this.mode === 'ffa' || p.boughtLife || !this.atStation(p, 'forge') || !this.pay(p, this.lifeCost(p))) return false;
     p.boughtLife = true;
     p.lives++;
+    return true;
+  }
+
+  upgrade(slot: number, target: UpgradeTarget): boolean {
+    const p = this.shopper(slot);
+    // The parts on offer were rolled for what you wear now, so choose first.
+    if (!p || p.picksLeft > 0 || !this.atStation(p, 'forge')) return false;
+    const cost = this.upgradeCost(p, target);
+    if (cost === null || !this.pay(p, cost)) return false;
+    p.loadout = applyUpgrade(p.loadout, target);
+    this.hub.refit(p.robot!, computeStats(p.loadout));
     return true;
   }
 

@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { BOT_KINDS } from '../../shared/data/bots';
+import { BOT_KINDS, BOTS, isBoss, SNIPER_RANGE } from '../../shared/data/bots';
 import { FOUNDRY, stationAt, type ArenaMap, type Station, type StationKind } from '../../shared/data/maps';
 import type { Loadout } from '../../shared/data/parts';
-import { RobotFlag } from '../../shared/net/protocol';
+import { Ailing, RobotFlag } from '../../shared/net/protocol';
 import { hasLineOfSight } from '../../shared/sim/geometry';
+import { SHOT_KIND } from '../../shared/sim/pilot';
 import { BOT_STATES, type ProjectileKind } from '../../shared/sim/types';
 import type { Input } from '../input/input';
 import type { Fight, FightView } from '../net/fight';
@@ -18,16 +19,18 @@ import type { Sound } from '../audio';
 import { cssColor, PLAYER_COLORS } from '../ui/dom';
 
 const CENTER = { x: FOUNDRY.width / 2, y: FOUNDRY.height / 2 };
-const STATION_NAME: Record<StationKind, string> = { parts: 'PARTS', life: 'LIVES', bookie: 'BETS', gate: 'READY' };
+const STATION_NAME: Record<StationKind, string> = { parts: 'PARTS', forge: 'UPGRADES', bookie: 'BETS', gate: 'READY' };
 const css = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
 const AIM_HEIGHT = 0.8;
 const SHOT_COLOR: Record<ProjectileKind, number> = {
   rivet: 0xffc04a, bolt: 0xff3a2a, orb: 0x4fd8ff, saw: 0xc06bff, hook: 0xd8dde6, slug: 0xffa03a,
   shell: 0xff7a26, lance: 0xc79bff, punch: 0xffe0a0, rocket: 0xffa03a,
+  hail: 0xffe07a, flame: 0xff7a26, mortar: 0xb06bff, disc: 0x4fd8ff, needle: 0xa8ff4a, frost: 0x9aeaff,
 };
 
 const SHOT_SOUND = {
   rivet: 'rivet', bolt: 'zap', orb: 'arc', saw: 'saw', hook: 'dash', slug: 'tick', shell: 'shell', lance: 'lance', punch: 'fist', rocket: 'dash',
+  hail: 'hail', flame: 'flame', mortar: 'mortar', disc: 'disc', needle: 'needle', frost: 'frost',
 } as const satisfies Record<ProjectileKind, unknown>;
 
 export interface Pilot {
@@ -259,7 +262,7 @@ export class World {
 
   // ---- Fight -------------------------------------------------------------
 
-  drawFight(dt: number, nowMs: number, ahead: number, fight: Fight, pilots: readonly Pilot[], input: Input, panel: boolean): void {
+  drawFight(dt: number, nowMs: number, ahead: number, fight: Fight, pilots: readonly Pilot[], input: Input): void {
     const v = fight.view(nowMs, dt, ahead);
     if (!v) return;
     this.frame++;
@@ -273,7 +276,7 @@ export class World {
       this.shownArena = fight.arenaId;
     }
     this.overlay.begin();
-    this.follow(dt, v, input, fresh, panel);
+    this.follow(dt, v, input, fresh);
 
     const slotOf = new Map<number, number>();
     for (const [id, r] of v.robots) {
@@ -290,6 +293,7 @@ export class World {
       a.bubble.visible = r.shield > 0;
       if (!alive) continue;
       this.smokeFrom(a, dt, Math.hypot(r.vx, r.vy) > 1);
+      this.fx.ailing(r.x, r.y, 2, !!(r.flags & RobotFlag.BURNING), !!(r.flags & RobotFlag.SLOWED));
       if (r.flags & RobotFlag.BOOSTED && Math.random() < 0.6) this.fx.arc(new THREE.Vector3(r.x, 0.3, r.y), new THREE.Vector3(r.x + Math.random() - 0.5, 2.2, r.y + Math.random() - 0.5), 0.5, 0xff9a3a);
       if (Math.hypot(r.vx, r.vy) > 11 && Math.random() < 0.7) this.fx.puff(r.x, 0.35, r.y, 0.26, PLAYER_COLORS[r.slot % 8], 0.4, 0.4);
     }
@@ -312,12 +316,12 @@ export class World {
     this.drawHud(dt, fight, v, pilots, input);
   }
 
-  private follow(dt: number, v: FightView, input: Input, snap: boolean, panel: boolean): void {
+  private follow(dt: number, v: FightView, input: Input, snap: boolean): void {
     const { map } = this.arena;
     const base = this.pipe.aspect < 1 ? 12 / this.pipe.aspect : Math.min(11.5, 21.5 / this.pipe.aspect);
     let x = map.width / 2;
     let y = map.height / 2;
-    let height = map.stations ? base * (panel ? 0.84 : 0.92) : base;
+    let height = map.stations ? base * 0.92 : base;
     if (v.self) {
       // Same visible area on every screen shape, so wide phones get no scouting advantage.
       const aiming = input.touchMode ? input.aimingAngle() : this.screenAngle(input.mouseX, input.mouseY);
@@ -347,13 +351,6 @@ export class World {
     const cx = Math.max(halfW, Math.min(map.width - halfW, this.camX));
     const cy = Math.max(halfD, Math.min(map.height - halfD, this.camY));
     const s = this.shake * this.shake;
-    if (panel) {
-      // Keep yourself in the part of the screen the menu leaves free.
-      const upright = this.pipe.aspect < 1;
-      const right = upright ? 0 : this.camH * this.pipe.aspect * 0.22;
-      this.pipe.lookAt(this.camX + right, 0.5, this.camY + (upright ? this.camH * 0.32 : 0));
-      return;
-    }
     this.pipe.lookAt(cx + (Math.random() - 0.5) * s, 0.5, cy + (Math.random() - 0.5) * s);
   }
 
@@ -376,7 +373,9 @@ export class World {
       }
       m.root.position.set(b.x, 0, b.y);
       m.animate(dt, { ...b, state: BOT_STATES[b.state] });
-      if (kind === 'golem') this.overlay.bossBar(b.hp / b.maxHp, b.hp < b.maxHp / 2);
+      this.fx.ailing(b.x, b.y, BOT_LOOK[kind].bar * 0.8, !!(b.ailing & Ailing.BURNING), !!(b.ailing & Ailing.SLOWED));
+      if (kind === 'sniper' && BOT_STATES[b.state] === 'windup') this.overlay.laser(b.x, b.y, b.aim, SNIPER_RANGE, 1 - b.timer / BOTS.sniper.windup);
+      if (isBoss(kind)) this.overlay.bossBar(kind === 'golem' ? 'FURNACE GOLEM' : 'BROOD ENGINE', b.hp / b.maxHp, b.hp < b.maxHp / 2);
       else if (b.hp < b.maxHp) this.overlay.botBar(b.x, b.y, b.hp / b.maxHp, BOT_LOOK[kind].bar);
     }
     for (const [id, m] of this.bots) {
@@ -446,7 +445,8 @@ export class World {
     for (const e of v.events) {
       switch (e.type) {
         case 'shot':
-          if (e.ownerId === v.selfId && e.kind !== 'hook' && e.kind !== 'rocket') break;
+          // Abilities are only known once the server says so; your weapon already played.
+          if (e.ownerId === v.selfId && fight.stats && e.kind === SHOT_KIND[fight.stats.weapon]) break;
           this.fx.muzzle(e.x, e.y, e.angle, e.kind === 'bolt');
           modelOf(e.ownerId)?.kick();
           hear(SHOT_SOUND[e.kind], e.x, e.y);

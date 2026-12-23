@@ -1,5 +1,5 @@
 export type BlockKind = 'crate' | 'boiler' | 'pipes' | 'pylon' | 'stall';
-export type StationKind = 'parts' | 'life' | 'bookie' | 'gate';
+export type StationKind = 'parts' | 'forge' | 'bookie' | 'gate';
 
 export interface Station {
   kind: StationKind;
@@ -57,7 +57,7 @@ export const HUB: ArenaMap = {
   starts: [[12, 8], [10.5, 9.5], [13.5, 9.5], [10.5, 6.3], [13.5, 6.3], [12, 10.5], [7, 8.5], [17, 8.5]],
   stations: [
     { kind: 'parts', x: 5.5, y: 4.6, radius: 1.7 },
-    { kind: 'life', x: 12, y: 4.6, radius: 1.7 },
+    { kind: 'forge', x: 12, y: 4.6, radius: 1.7 },
     { kind: 'bookie', x: 18.5, y: 4.6, radius: 1.7 },
     { kind: 'gate', x: 12, y: 13.6, radius: 2.4 },
   ],

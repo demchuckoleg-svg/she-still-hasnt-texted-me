@@ -2,15 +2,17 @@
 
 Browser game for up to 8 friends: fight bot waves in your own arena, bolt new parts onto a magic-tech robot, then turn it on each other. Works on phones (landscape) and PC.
 
-**Status:** online matches work from lobby to rematch. One arena map plus the hub, six weapons, nine abilities, twelve cogs, a boss every 10th wave.
+**Status:** online matches work from lobby to rematch. One arena map plus the hub, 12 weapons, 19 abilities, 28 pieces of gear, 10 kinds of enemy, 8 wave themes and two bosses.
 
 ## Rules
 
 - **2-4 players:** waves, then a free-for-all. First to 5 wins (the host can change it).
 - **5-8 players:** 3 lives each. After every wave two players duel while the rest watch and bet scrap. Losing a duel or dying in a wave costs a life. One extra life can be bought. Last one standing wins.
-- **Between fights** everyone meets in the hub: pick a part, then walk to the stalls for extra parts, a life or a bet. When everyone stands on the gate, the next round starts early.
+- **Between fights** everyone meets in the hub: pick a part, then walk to the stalls. The yellow one sells extra parts (each dearer than the last), the green one upgrades what you wear and sells a life, the purple one takes bets. When everyone stands on the gate, the next round starts early.
 - **Abilities:** two at most, and Dash is one of them.
-- **Boss:** leads every 10th wave and gets furious at half health. If it outlasts the timer you lose a life (in free-for-all matches you only miss the bounty).
+- **Parts roll their strength**, from Standard to Masterwork. Upgrades from the green stall always add the average amount.
+- **Themed waves:** swarms, a few giants, snipers, shields and more. The hub names the next one so you can build for it.
+- **Boss:** one of two leads every 10th wave and gets furious at half health. If it outlasts the timer you lose a life (in free-for-all matches you only miss the bounty).
 - **Alone, or offline:** "Practice against AI" runs a whole room inside the browser tab.
 
 ## Running it
@@ -20,7 +22,7 @@ npm ci
 npm run dev                             # server on 3001 plus the page; open the printed address
 npm run typecheck && npm test           # rules, simulation and networking
 npm run test:ws                         # scripted players against the real server, about 75 s
-npm run sim:balance                     # win rate of every weapon, ability and chassis
+npm run sim:balance                     # win rate of every part, and how hard each wave theme is per weapon
 npm run build && npm run build:server && npm start   # production, port 3001 or $PORT
 ```
 
