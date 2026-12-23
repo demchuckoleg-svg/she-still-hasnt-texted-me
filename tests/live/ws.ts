@@ -116,9 +116,11 @@ class Player {
       input = stall ? this.pilot.goTo(arena, me, stall) : this.pilot.think(arena, me);
     }
     if (this.wager && v.self && this.fight.map.stations && stationAt(this.fight.map, v.self.x, v.self.y)?.kind === 'bookie') {
-      this.send(this.wager);
-      this.wager = null;
-      this.bets++;
+      // The server sees us arrive a moment after we do, so try again until it takes the bet.
+      if (this.placed) {
+        this.wager = null;
+        this.bets++;
+      } else if (this.seq % 15 === 0) this.send(this.wager);
     }
     const sent = this.fight.predict({ ...input, seq: ++this.seq });
     const ws = this.ws;
