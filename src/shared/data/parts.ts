@@ -172,7 +172,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
   blades: { name: 'Blade Ring', blurb: 'Six discs fly out and come back.', cooldown: 8, power: 31 },
   magnet: { name: 'Magnet', blurb: 'Drags everything into one pile in front of you.', cooldown: 7, power: 32 },
   thunder: { name: 'Thunderbolt', blurb: 'One massive hit on the healthiest enemy in reach.', cooldown: 10, power: 72 },
-  refill: { name: 'Speed Loader', blurb: 'Refills your weapon at once, then fires faster for a moment.', cooldown: 17, power: 1, limit: 1.5 },
+  refill: { name: 'Speed Loader', blurb: 'Loads one shot at once, then fires and reloads faster for a moment.', cooldown: 17, power: 1, limit: 1.5 },
 };
 
 export interface CogDef {
@@ -201,7 +201,7 @@ export const COGS: Record<CogId, CogDef> = {
   siphon: { name: 'Siphon', unit: 0.035, limit: 0.09, text: (v) => `Heal for ${tenth(v * 100)}% of damage dealt` },
   capacitor: { name: 'Capacitor', unit: 0.18, limit: 0.8, text: (v) => `Abilities recharge ${pct(v)} faster` },
   pressure: { name: 'Overpressure', unit: 0.13, limit: 0.45, text: (v) => `+${pct(v)} shot range and speed`, combo: ['flame', 'fist'] },
-  drum: { name: 'Bigger Drum', unit: 1, fixed: true, max: 3, text: () => '+1 weapon charge', combo: ['mortar', 'refill'] },
+  drum: { name: 'Bigger Drum', unit: 1, fixed: true, max: 3, text: () => '+1 weapon charge', combo: ['mortar'] },
   barbs: { name: 'Barbed Hull', unit: 0.12, limit: 0.3, text: (v) => `Whoever hits you takes ${pct(v)} of it back` },
   nanites: { name: 'Nanites', unit: 1.5, limit: 5, text: (v) => `Repairs ${tenth(v)} health a second` },
   rage: { name: 'Red Line', unit: 0.24, limit: 0.7, text: (v) => `+${pct(v)} weapon damage below 40% health` },

@@ -63,7 +63,8 @@ export function stepPilot(s: PilotState, stats: Stats, input: InputCmd, map: Are
     if (m.id === 'overclock') s.boost = m.power;
     if (m.id === 'refill') {
       s.boost = Math.max(s.boost, m.power);
-      s.charges = stats.charges;
+      // Only ever one: a second free shot wins most duels by itself.
+      s.charges = Math.min(stats.charges, s.charges + 1);
     }
     if (m.id !== 'dash' && m.id !== 'ram') continue;
     // A dash follows the stick, or the aim when standing still. A ram always goes where you aim.

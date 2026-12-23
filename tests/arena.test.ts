@@ -352,3 +352,13 @@ test('gear combines with weapons and abilities', () => {
   for (let i = 0; i < 12; i++) a.step(new Map([[me.id, cmd({ fire: i === 0 })]]));
   assert.ok(aside.hp < aside.maxHp, 'the spark jumped');
 });
+
+test('Speed Loader loads one shot, however big the magazine', () => {
+  for (const drums of [0, 2]) {
+    const a = new Arena(FOUNDRY, 1);
+    const me = spawn(a, 'automaton', 1, 11, 13, { modules: [{ id: 'refill', level: 1 }, null], cogs: drums ? { drum: Array(drums).fill(1) } : {} });
+    me.charges = 0;
+    a.step(new Map([[me.id, cmd({ modA: true })]]));
+    assert.equal(me.charges, 1);
+  }
+});
